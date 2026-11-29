@@ -12,6 +12,12 @@
 - SofMicBar/test-tool/icon build scripts build into a temp dir and replace their output only when it checks out; the test tools are built for x86_64 like the rest.
 - CI: `bash -n` and ShellCheck on every script, hermetic tests for both installers (macOS `/bin/bash` 3.2) and the Linux capture script, release-layout zips with a SHA-256 list.
 
+### Changed (second audit)
+- `install/install-kext.sh`: `--recover` never deletes a kext it cannot account for (before, a lock without a journal made it remove the installed kext); unclear states stop with exit 3 and leave every file in place. The journal is versioned and must be on disk before the first rename. Approval is a real pending state: the previous kext stays until `--finish` (or `--recover`). Recovery takes the lock atomically (pid + process start time), the target is examined only with the lock held, the rollback rebuilds the collection only after the files are verified, and the backup used for recovery lives in `/Library/Application Support/VoodooHDA-SOF/backups` (root only), with a copy in `~/VoodooHDA-backup`. 41 tests.
+- `install/install-sofmicbar.sh`: `--recover` after a crash, verified restore with exit 3 when it cannot be verified. 16 tests.
+- `sof-trace.sh`: dynamic debug is put back per callsite (callsites that were already on stay on), a failed restore makes the capture `PARTIAL`, firmware copy/decompress errors are caught, PipeWire records into a directory the user can write, the WAV check reads the PCM data, a lock prevents two collects. 22 tests.
+- `build-kext.sh`: the replay contract (all 32 types, command words, patched sizes) is in `sof/replay_tool.py` with its own tests; publishing keeps the previous kext outside the work dir and puts it back on failure; `build/VoodooHDA.kext.build-info` records SDK, clang, hashes. App, test-tool and icon builds publish the same way.
+
 ## 3.6.9-sof3 (2026-11-30), experimental
 
 Tested on the HP ProBook 440 G9: restarts take about 24 s again (the d17 test build needed 86 s), and the controller comes out of reset on the first try.

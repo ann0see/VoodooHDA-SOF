@@ -12,6 +12,12 @@
 - SofMicBar, test aracı ve ikon build script'leri geçici bir klasörde derliyor ve çıktıyı yalnızca doğrulanınca değiştiriyor; test araçları da diğerleri gibi x86_64 derleniyor.
 - CI: her script için `bash -n` ve ShellCheck, iki kurulum script'i (macOS `/bin/bash` 3.2) ve Linux kayıt script'i için izole testler, sürüm düzeninde zipler ve SHA-256 listesi.
 
+### Değişenler (ikinci denetim)
+- `install/install-kext.sh`: `--recover` açıklayamadığı bir kext'i asla silmiyor (önceden journal'sız bir kilit, kurulu kext'in silinmesine yol açıyordu); belirsiz durumlarda 3 ile duruyor ve her dosyayı yerinde bırakıyor. Journal sürümlü ve ilk isim değişikliğinden önce diske yazılmış olmalı. Onay gerçek bir bekleme durumu: önceki kext `--finish` (veya `--recover`) çalışana kadar saklanıyor. Kurtarma kilidi atomik alıyor (pid + süreç başlangıç zamanı), hedef yalnızca kilit alındıktan sonra inceleniyor, geri alma koleksiyonu yalnızca dosyalar doğrulandıktan sonra yeniden oluşturuyor ve kurtarmada kullanılan yedek `/Library/Application Support/VoodooHDA-SOF/backups` içinde (yalnızca root), bir kopyası `~/VoodooHDA-backup` içinde. 41 test.
+- `install/install-sofmicbar.sh`: çökme sonrası `--recover`, doğrulanamazsa 3 ile çıkan doğrulanmış geri yükleme. 16 test.
+- `sof-trace.sh`: dynamic debug callsite bazında geri konuyor (zaten açık olanlar açık kalıyor), geri yükleme başarısızsa kayıt `PARTIAL` oluyor, firmware kopyalama/açma hataları yakalanıyor, PipeWire kullanıcının yazabildiği bir klasöre kaydediyor, WAV kontrolü PCM verisini okuyor, bir kilit iki collect'in aynı anda çalışmasını engelliyor. 22 test.
+- `build-kext.sh`: tekrar sözleşmesi (32 türün hepsi, komut kelimeleri, yamalanan boyutlar) kendi testleriyle `sof/replay_tool.py` içinde; yayınlama önceki kext'i çalışma klasörünün dışında tutuyor ve başarısızlıkta geri koyuyor; `build/VoodooHDA.kext.build-info` SDK, clang ve hash'leri kaydediyor. Uygulama, test aracı ve ikon derlemeleri de aynı şekilde yayınlıyor.
+
 ## 3.6.9-sof3 (2026-11-30), deneysel
 
 HP ProBook 440 G9'da test edildi: yeniden başlatma yine yaklaşık 24 sn sürüyor (d17 test sürümü 86 sn sürüyordu) ve denetleyici resetten ilk denemede çıkıyor.

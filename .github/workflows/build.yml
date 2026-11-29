@@ -30,6 +30,9 @@ jobs:
       - name: Linux capture script (fake sysfs/debugfs, no real devices)
         run: tests/test-sof-trace.sh
 
+      - name: IPC replay contract (sof/replay_tool.py, negative cases)
+        run: tests/test-replay-tool.sh
+
   build:
     runs-on: macos-15
     steps:
@@ -48,6 +51,7 @@ jobs:
           ./build-kext.sh
           mkdir -p out/en
           ditto build/VoodooHDA.kext out/en/VoodooHDA.kext
+          cp build/VoodooHDA.kext.build-info out/en/build-info
 
       - name: Installer tests (macOS /bin/bash 3.2, fake /Library/Extensions)
         run: /bin/bash tests/test-install-kext.sh out/en/VoodooHDA.kext
@@ -57,6 +61,7 @@ jobs:
           SOF_LANG=tr ./build-kext.sh
           mkdir -p out/tr
           ditto build/VoodooHDA.kext out/tr/VoodooHDA.kext
+          cp build/VoodooHDA.kext.build-info out/tr/build-info
 
       - name: Build SofMicBar
         run: tools/SofMicBar/build.sh
@@ -97,6 +102,19 @@ jobs:
             echo "$l: $id"
             codesign -v out/$l/VoodooHDA.kext
           done
+          # unpack every zip elsewhere and check what a user gets: signature, arch, installer permissions
+          for z in pkg/VoodooHDA-SOF-en.zip pkg/VoodooHDA-SOF-tr.zip pkg/SofMicBar.zip; do
+            x=$(mktemp -d); (cd "$x" && unzip -q "$OLDPWD/$z")
+            for b in "$x"/*.kext "$x"/*.app; do
+              [ -d "$b" ] || continue
+              codesign -v "$b"
+              exe="$b/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$b/Contents/Info.plist")"
+              file -b "$exe" | grep -q 'x86_64'
+            done
+            for s in "$x"/*.sh; do [ -e "$s" ] || continue; [ -x "$s" ] || { echo "$s is not executable"; exit 1; }; bash -n "$s"; done
+            echo "unpacked OK: $z"; rm -rf "$x"
+          done
+          for l in en tr; do cp out/$l/build-info pkg/VoodooHDA-SOF-$l.build-info; done
           (cd pkg && shasum -a 256 ./*.zip > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
@@ -104,4 +122,5 @@ jobs:
           name: VoodooHDA-SOF-${{ github.sha }}
           path: |
             pkg/*.zip
+            pkg/*.build-info
             pkg/SHA256SUMS

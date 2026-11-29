@@ -53,12 +53,13 @@ Pull requests are welcome. Please keep them small and focused.
   /bin/bash tests/test-install-kext.sh build/VoodooHDA.kext
   /bin/bash tests/test-install-sofmicbar.sh tools/SofMicBar/build/SofMicBar.app
   tests/test-sof-trace.sh
+  tests/test-replay-tool.sh
   ```
 
   They never touch the real system. CI runs them too, along with `bash -n` and ShellCheck on every script. Shell scripts must keep working with macOS `/bin/bash` 3.2.
 - **Kernel code** (`tranc/`): test it on real hardware. Write in the pull request which laptop, macOS version and boot-args you used, and paste the boot log. A kext bug can panic the machine, so keep a working kext to fall back on.
 - **Docs:** README, CHANGELOG and this file exist in English and Turkish. If you can't write one of them, say so in the pull request and it will be translated.
-- **SOF data:** `sof/firmware/` and `sof/ipc-replay.json` are checked against `sof/SHA256SUMS`. `build-kext.sh` also checks the replay against the indices the driver expects.
+- **SOF data:** `sof/firmware/` and `sof/ipc-replay.json` are checked against `sof/SHA256SUMS`. `sof/replay_tool.py check sof/ipc-replay.json tranc/VoodooHDASof.h` checks the replay against what the driver expects (types, commands, sizes); `build-kext.sh` runs it on every build.
 
 ## Licence
 
