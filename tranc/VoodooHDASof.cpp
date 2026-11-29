@@ -1730,7 +1730,7 @@ void VoodooHDASof::markIpcBroken(const char *why)
  */
 bool VoodooHDASof::recoverDsp()
 {
-	if (mRecoveries >= SOF_MAX_RECOVERIES)
+	if (mStopping || mRecoveries >= SOF_MAX_RECOVERIES)	/* never reboot the DSP during stop/shutdown */
 		return false;
 	/*
 	 * The boot borrows VoodooHDA's SD0 and SD(ISS). Hold VoodooHDA's lock meanwhile so it cannot
@@ -1739,7 +1739,7 @@ bool VoodooHDASof::recoverDsp()
 	 * lock may be waiting for that gate.
 	 */
 	bool locked = false;
-	for (int i = 0; i < 50 && !(locked = mDev->tryLock()); i++)
+	for (int i = 0; i < 50 && !(locked = mDev->trylock(__FUNCTION__)); i++)
 		IOSleep(1);
 	if (!locked) {
 		SOFLOG("DSP recovery postponed: VoodooHDA busy");

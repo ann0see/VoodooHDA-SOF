@@ -16,6 +16,7 @@ BK="$(eval echo "~$USR")/VoodooHDA-backup"
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo: sudo bash $0"; exit 1; }
 [ -d "$SRC" ] || { echo "error: $SRC not found - run ./build-kext.sh first, or pass the kext path"; exit 1; }
+SRC="$(cd "$SRC" && pwd)"	# absolute: 'defaults read' takes a relative path for a domain name
 [ "$(defaults read "$SRC/Contents/Info" CFBundleIdentifier)" = org.voodoo.driver.VoodooHDA ] || { echo "error: unexpected bundle"; exit 1; }
 ver=$(defaults read "$SRC/Contents/Info" CFBundleVersion)
 
