@@ -2,7 +2,9 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
-## Unreleased
+## 3.6.9-sof3 (2026-11-30), experimental
+
+Tested on the HP ProBook 440 G9: restarts take about 24 s again (the d17 test build needed 86 s), and the controller comes out of reset on the first try.
 
 ### Fixed
 - **Install instructions:** the README called OpenCore injection the usual way. OpenCore cannot inject VoodooHDA on macOS 11+ (`OC: Prelinked injection VoodooHDA.kext - Invalid Parameter`), because IOAudioFamily is in the system kernel collection, not in the boot one. The kext has to go into `/Library/Extensions`. `install/install-kext.sh` now also takes the kext path, for release zips.
@@ -11,6 +13,10 @@
 - If core 0 is still powered at boot (panic, forced power-off), it is reset first instead of giving up.
 - If the DSP stops answering, IPC stops and the next capture start reboots the DSP (at most 3 times per boot).
 - The noise-reduction device denoises long reads too, and buffer-wrap time stamps survive a late position poll.
+
+### Changed
+- `install/install-kext.sh` is safer: it verifies the backup file by file, stages the new kext on the same volume and swaps it in by rename, and rolls back by itself if `kmutil` fails or the run is interrupted. It also finds a kext next to itself, so it is now included in the release zips.
+- `install/install-sofmicbar.sh` takes the app path, for `SofMicBar.zip`.
 
 ## 3.6.9-sof2 (2026-11-28), experimental
 

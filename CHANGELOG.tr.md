@@ -2,7 +2,9 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
-## Yayınlanmadı
+## 3.6.9-sof3 (2026-11-30), deneysel
+
+HP ProBook 440 G9'da test edildi: yeniden başlatma yine yaklaşık 24 sn sürüyor (d17 test sürümü 86 sn sürüyordu) ve denetleyici resetten ilk denemede çıkıyor.
 
 ### Düzeltilenler
 - **Kurulum talimatı:** README, OpenCore ile enjeksiyonu olağan yol olarak gösteriyordu. OpenCore, macOS 11 ve sonrasında VoodooHDA'yı enjekte edemez (`OC: Prelinked injection VoodooHDA.kext - Invalid Parameter`), çünkü IOAudioFamily açılış kernel koleksiyonunda değil, sistem kernel koleksiyonundadır. Kext `/Library/Extensions` içine kurulmalıdır. `install/install-kext.sh` artık sürüm zipleri için kext yolunu da alıyor.
@@ -11,6 +13,10 @@
 - Açılışta core 0 hâlâ açıksa (panik, zorla kapatma) vazgeçmek yerine önce sıfırlanıyor.
 - DSP yanıt vermeyi keserse IPC durduruluyor ve bir sonraki kayıt başlangıcında DSP yeniden başlatılıyor (açılış başına en fazla 3 kez).
 - Gürültü azaltmalı cihaz uzun okumaları da işliyor; geç kalan bir konum kontrolünde tampon tur zaman damgaları kaybolmuyor.
+
+### Değişenler
+- `install/install-kext.sh` daha güvenli: yedeği dosya dosya doğruluyor, yeni kext'i aynı diskte hazırlayıp isim değiştirerek yerine koyuyor ve `kmutil` başarısız olursa ya da işlem yarıda kesilirse kendiliğinden geri alıyor. Yanındaki kext'i de buluyor, bu yüzden artık sürüm ziplerinde de var.
+- `install/install-sofmicbar.sh`, `SofMicBar.zip` için uygulama yolunu alıyor.
 
 ## 3.6.9-sof2 (2026-11-28), deneysel
 

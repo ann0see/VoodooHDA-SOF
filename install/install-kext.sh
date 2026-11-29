@@ -2,7 +2,8 @@
 # Install VoodooHDA.kext into /Library/Extensions (OpenCore cannot inject it on macOS 11+:
 # IOAudioFamily is not in the boot kernel collection).
 #   sudo bash install/install-kext.sh                      # build/VoodooHDA.kext
-#   sudo bash install/install-kext.sh /path/VoodooHDA.kext  # e.g. from a release zip
+#   sudo bash install/install-kext.sh /path/VoodooHDA.kext  # any copy
+#   sudo bash install-kext.sh                              # release zip: the kext next to the script
 #
 # 1. backup   the installed kext is copied to ~/VoodooHDA-backup/VoodooHDA-<version>-<date>.kext
 #             and compared with the original (every file); any failure stops before anything changes
@@ -16,8 +17,15 @@
 #   sudo kmutil install --update-all   (and reboot)
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="${1:-$ROOT/build/VoodooHDA.kext}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+if [ -n "${1:-}" ]; then
+	SRC="$1"
+elif [ -d "$HERE/VoodooHDA.kext" ]; then
+	SRC="$HERE/VoodooHDA.kext"	# unzipped release: script and kext side by side
+else
+	SRC="$ROOT/build/VoodooHDA.kext"
+fi
 SRC="${SRC%/}"
 LE="/Library/Extensions"
 DST="$LE/VoodooHDA.kext"
