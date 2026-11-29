@@ -1,0 +1,36 @@
+name: Feature request / Özellik isteği
+description: Suggest a new feature or an improvement / Yeni bir özellik veya iyileştirme önerin
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! This is a hobby project tested on one laptop, so there is no promise, but every request is read.
+        Meteor Lake and newer (ACE DSP, IPC4) are not supported yet; see "Which Intel generations" in the README and issue #2.
+        Fikriniz için teşekkürler! Bu, tek bir laptopta test edilen bir hobi projesi; söz verilemez ama her istek okunur.
+        Meteor Lake ve sonrası (ACE DSP, IPC4) henüz desteklenmiyor; README'deki "Hangi Intel nesilleri" bölümüne ve issue #2'ye bakın.
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like? / Ne istiyorsunuz?
+      description: What should it do, and which problem does it solve for you? / Ne yapmalı, sizin için hangi sorunu çözüyor?
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Laptop, CPU and audio controller PCI ID / Laptop, işlemci ve ses denetleyicisi PCI kimliği
+      description: Only if it is about specific hardware / Yalnızca belirli bir donanımla ilgiliyse
+      placeholder: HP ProBook 440 G9, i7-1260P (Alder Lake-P), 8086:51c8
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you tried or considered? / Denediğiniz veya düşündüğünüz başka bir yol var mı?
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help? / Yardım edebilir misiniz?
+      options:
+        - label: I can test builds on my machine / Derlemeleri makinemde test edebilirim
+        - label: I can collect Linux data (see README → Helping with another laptop) / Linux verisi toplayabilirim (README → Başka bir laptop için yardım)

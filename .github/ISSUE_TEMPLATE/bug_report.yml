@@ -32,7 +32,9 @@ body:
     id: kext
     attributes:
       label: Kext version / Kext sürümü
-      description: "`kextstat | grep VoodooHDA`"
+      description: |
+        `kextstat | grep VoodooHDA`. Empty means the kext never loaded: it has to be installed in /Library/Extensions, OpenCore cannot inject it (README → Install).
+        Boşsa kext hiç yüklenmemiş demektir: /Library/Extensions içine kurulmalı, OpenCore enjekte edemez (README → Kurulum).
     validations:
       required: true
   - type: input
@@ -45,8 +47,8 @@ body:
     attributes:
       label: Audio controller PCI ID / Ses denetleyicisi PCI kimliği
       description: |
-        System Information → PCI, or on Linux `lspci -nn | grep -i audio` (e.g. 8086:51c8)
-        Sistem Bilgisi → PCI veya Linux'ta `lspci -nn | grep -i audio` (örn. 8086:51c8)
+        macOS: `ioreg -rxc IOPCIDevice -d1 | grep -E '^\+-o|"class-code"|"device-id"' | grep -B1 -A1 '<00030400>'` (device-id <c8510000> = 0x51C8), or on Linux `lspci -nn | grep -i audio` (e.g. 8086:51c8)
+        macOS: yukarıdaki `ioreg` komutu (device-id <c8510000> = 0x51C8) veya Linux'ta `lspci -nn | grep -i audio` (örn. 8086:51c8)
   - type: dropdown
     id: linux
     attributes:

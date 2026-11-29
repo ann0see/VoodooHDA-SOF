@@ -50,6 +50,17 @@ Neyin işe yarayacağı nesle bağlıdır:
 
 Live USB'de `sof-trace.sh setup` çalıştırmak yerine kernel komut satırına `snd_sof.sof_debug=0xA00` ekleyin. Live USB yeniden başlatınca `/etc` içindeki değişiklikleri unutur. Kayıtta kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur; paylaşmadan önce gözden geçirin.
 
+## Katkıda bulunmak
+
+Issue'lar ve pull request'ler memnuniyetle karşılanır. Issue açarken uygun şablonu seçin:
+
+- **Bug report / Hata bildirimi** (`bug`): mikrofon çalışmıyor veya sorun çıkarıyor. Önce kext'in `/Library/Extensions` içinde ve `-voodoosof` değerinin ayarlı olduğunu kontrol edin, `kextstat | grep VoodooHDA` çıktısını ve [Çalıştığını kontrol etmek](#çalıştığını-kontrol-etmek) bölümündeki log komutunun çıktısını yapıştırın.
+- **Support for another laptop / Başka bir laptop için destek** (`new hardware`): Linux'ta veri toplayabiliyorsunuz; bkz. [Başka bir laptop için yardım](#başka-bir-laptop-için-yardım).
+- **Feature request / Özellik isteği** (`enhancement`, başlık `[Feature]: …`): yeni bir özellik veya iyileştirme.
+- Soru için boş bir issue.
+
+Tam kontrol listesi, yapıştırılacak komutlar ve değişikliklerin nasıl derlenip test edileceği [CONTRIBUTING.tr.md](CONTRIBUTING.tr.md) dosyasında.
+
 ## Derleme
 
 ```sh

@@ -50,6 +50,17 @@ What is useful depends on the generation:
 
 On a live stick, add `snd_sof.sof_debug=0xA00` to the kernel command line instead of running `sof-trace.sh setup`. A live stick forgets `/etc` on reboot. The capture contains your kernel log, ACPI tables and a short microphone recording, so look through it before you post it.
 
+## Contributing
+
+Issues and pull requests are welcome. Pick the matching template when you open an issue:
+
+- **Bug report** (`bug`): the mic does not work or misbehaves. Check first that the kext is in `/Library/Extensions` and `-voodoosof` is set, and paste the output of `kextstat | grep VoodooHDA` and the log command from [Checking that it works](#checking-that-it-works).
+- **Support for another laptop** (`new hardware`): you can capture data on Linux; see [Helping with another laptop](#helping-with-another-laptop).
+- **Feature request** (`enhancement`, title `[Feature]: …`): a new feature or an improvement.
+- A blank issue for a question.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the full checklist, the commands to paste, and how to build and test changes.
+
 ## Build
 
 ```sh
