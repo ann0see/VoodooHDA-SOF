@@ -11,7 +11,9 @@
 #   --pci 0000:00:1f.3    the audio controller (lspci -D | grep -i audio)
 #   --dmic hw:0,6         the ALSA DMIC capture device (arecord -l)
 #   --seconds 4           length of the test recording
-#   --no-audio            collect the trace only, record nothing
+#   --no-audio            record nothing. Then nothing wakes the DSP either: when it says
+#                         "runtime_status: suspended", start any recording or playback yourself
+#                         within a few seconds, or the trace will be empty (PARTIAL)
 #
 # setup writes /etc/modprobe.d/zz-sof-trace.conf (snd_sof sof_debug=0xA00 = IPC success logs +
 # IPC payload hexdumps) and refuses to overwrite a file it did not write. collect forces a full
@@ -62,17 +64,19 @@ DC="$DBGFS/dynamic_debug/control"
 SKIP_IMR="$DBGFS/sof/skip_imr_boot"
 MODULES="snd_sof snd_sof_intel_hda_common snd_sof_intel_hda snd_sof_pci snd_sof_utils snd_sof_intel_hda_mlink snd_hda_ext_core"
 
-ours() { [ -f "$CONF" ] && head -n 1 "$CONF" | grep -qxF "$MARK"; }
+CONF_BODY="options snd_sof sof_debug=0xA00"
+# ours = exactly what setup wrote; a file someone edited afterwards is left alone
+ours() { [ -f "$CONF" ] && [ "$(cat "$CONF")" = "$(printf '%s\n%s' "$MARK" "$CONF_BODY")" ]; }
 
 case "$CMD" in
 # ------------------------------------------------------------------ setup
 setup)
-	if [ -e "$CONF" ] && ! ours; then die "$CONF exists and was not written by this script; leaving it alone"; fi
+	if [ -e "$CONF" ] && ! ours; then die "$CONF exists and was not written by this script (or was edited); leaving it alone"; fi
 	other=$(grep -rls 'sof_debug' "$R/etc/modprobe.d" 2>/dev/null | grep -vxF "$CONF" || true)
 	[ -z "$other" ] || echo "warning: sof_debug is also set in: $other" >&2
 	mkdir -p "$(dirname "$CONF")"
 	tmp=$(mktemp "$CONF.XXXXXX")
-	printf '%s\noptions snd_sof sof_debug=0xA00\n' "$MARK" > "$tmp"
+	printf '%s\n%s\n' "$MARK" "$CONF_BODY" > "$tmp"
 	chmod 644 "$tmp"
 	mv "$tmp" "$CONF"
 	echo "wrote $CONF"
@@ -82,7 +86,7 @@ setup)
 # ------------------------------------------------------------------ cleanup
 cleanup)
 	if ours; then rm -f "$CONF" && echo "removed $CONF (normal again after the next boot)"
-	elif [ -e "$CONF" ]; then die "$CONF was not written by this script; leaving it alone"
+	elif [ -e "$CONF" ]; then die "$CONF was not written by this script, or was edited since; leaving it alone"
 	else echo "nothing to clean up"; fi
 	;;
 
@@ -117,6 +121,15 @@ collect)
 	note() { partial="$partial $1"; echo "warning: $2" >&2; }
 	[ $((dbgn & 0xA00)) = $((0xA00)) ] || note sof_debug "sof_debug is $dbg, not 0xA00 - run setup and reboot first; IPC payloads will be missing"
 
+	LOCKD="$R/run/sof-trace.lock"
+	mkdir -p "$R/run"
+	if ! mkdir "$LOCKD" 2>/dev/null; then
+		lp=$(cat "$LOCKD/pid" 2>/dev/null || true)
+		if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then die "another collect is running (pid $lp)"; fi
+		rm -rf "$LOCKD"; mkdir "$LOCKD" || die "cannot create $LOCKD"
+	fi
+	echo $$ > "$LOCKD/pid"
+
 	OWNER="${SUDO_USER:-$(id -un)}"
 	if [ -n "$R" ]; then UHOME="$R/home"; else UHOME=$(getent passwd "$OWNER" | cut -d: -f6); fi
 	[ -n "$UHOME" ] && [ -d "$UHOME" ] || die "no home directory for $OWNER"
@@ -129,39 +142,76 @@ collect)
 
 	# --- what we change, so that exactly that is put back
 	imr_old=$(cat "$SKIP_IMR")
-	enabled=""
-	restore() {
-		set +e
-		echo "$imr_old" > "$SKIP_IMR" 2>/dev/null
-		for m in $enabled; do echo "module $m -p" > "$DC" 2>/dev/null; done
-		[ -n "$R" ] || chown -R "$OWNER": "$OUT" 2>/dev/null
+	DD_OFF="$OUT/.dyndbg-was-off"		# callsites of our modules that had no 'p' before
+	touch "$DD_OFF"
+	restored=0
+	restore() {	# put back exactly what we changed; prints and counts what could not be restored
+		local err=0 f l
+		[ "$restored" = 0 ] || return 0
+		restored=1
+		if [ "$imr_changed" = 1 ]; then
+			if ! echo "$imr_old" > "$SKIP_IMR" 2>/dev/null || [ "$(cat "$SKIP_IMR" 2>/dev/null)" != "$imr_old" ]; then
+				echo "error: could not put skip_imr_boot back to $imr_old: echo $imr_old > $SKIP_IMR" >&2; err=$((err + 1))
+			fi
+		fi
+		while read -r f l; do
+			[ -n "$f" ] || continue
+			echo "file $f line $l -p" >> "$DC" 2>/dev/null || { echo "error: could not switch dynamic debug off again for $f:$l" >&2; err=$((err + 1)); }
+		done < "$DD_OFF"
+		rm -f "$DD_OFF"
+		if [ -z "$R" ]; then chown -R "$OWNER": "$OUT" 2>/dev/null || { echo "warning: could not give $OUT to $OWNER" >&2; }; fi
+		rm -rf "$LOCKD"
+		restore_errors=$err
+		return 0
 	}
-	trap restore EXIT
+	imr_changed=0
+	restore_errors=0
+	finished=0
+	on_exit() {
+		restore
+		if [ "$finished" = 0 ]; then
+			echo "status:        INTERRUPTED (restore errors: $restore_errors)" > "$OUT/MANIFEST.txt" 2>/dev/null || true
+			echo "collect did not finish; partial files are in $OUT" >&2
+		fi
+	}
+	trap on_exit EXIT
 	trap 'exit 130' INT TERM
 
 	# --- reference files to carry over to macOS (plain or compressed, either firmware dir)
 	mkdir -p firmware
-	fetch() {	# fetch <relative path under the firmware dir> <name>
-		local d f
+	fetch() {	# fetch <relative path under the firmware dir> <name>; 0 only for a non-empty copy
+		local d f out="firmware/$2"
 		for d in "$R/lib/firmware" "$R/usr/lib/firmware"; do
 			f="$d/$1"
-			if [ -f "$f" ]; then cp -L "$f" "firmware/$2"; return 0; fi
-			if [ -f "$f.zst" ] && command -v zstd >/dev/null; then zstd -dcq "$f.zst" > "firmware/$2"; return 0; fi
-			if [ -f "$f.xz" ] && command -v xz >/dev/null; then xz -dc "$f.xz" > "firmware/$2"; return 0; fi
+			if [ -f "$f" ]; then
+				cp -L "$f" "$out" && [ -s "$out" ] && return 0
+			elif [ -f "$f.zst" ] && command -v zstd >/dev/null; then
+				zstd -dcq "$f.zst" > "$out" && [ -s "$out" ] && return 0
+			elif [ -f "$f.xz" ] && command -v xz >/dev/null; then
+				xz -dc "$f.xz" > "$out" && [ -s "$out" ] && return 0
+			else
+				continue
+			fi
+			rm -f "$out"
+			echo "warning: copying/decompressing $f failed" >&2
+			return 1
 		done
 		return 1
 	}
-	fetch intel/sof/sof-adl.ri sof-adl.ri || note firmware "intel/sof/sof-adl.ri not found (or compressed without zstd/xz)"
-	fetch intel/sof-tplg/sof-hda-generic-2ch.tplg sof-hda-generic-2ch.tplg || note topology "sof-hda-generic-2ch.tplg not found (another topology on this laptop? see dmesg)"
-	if [ -r "$R/sys/firmware/acpi/tables/NHLT" ]; then cp "$R/sys/firmware/acpi/tables/NHLT" firmware/NHLT.aml
+	fetch intel/sof/sof-adl.ri sof-adl.ri || note firmware "intel/sof/sof-adl.ri not found, not copied, or compressed without zstd/xz"
+	fetch intel/sof-tplg/sof-hda-generic-2ch.tplg sof-hda-generic-2ch.tplg || note topology "sof-hda-generic-2ch.tplg not found or not copied (another topology on this laptop? see dmesg)"
+	if [ -r "$R/sys/firmware/acpi/tables/NHLT" ]; then cp "$R/sys/firmware/acpi/tables/NHLT" firmware/NHLT.aml || note nhlt "NHLT could not be copied"
 	else echo "note: no NHLT table (fine on some machines)"; fi
 
-	# --- dynamic debug for the SOF modules; only those that were off are switched on (and back off)
+	# --- dynamic debug for the SOF modules. Remember every callsite that was off, switch the modules
+	# on, and later switch exactly those callsites off again (the ones that were on stay on).
+	modre=$(echo $MODULES | tr ' ' '|')
+	grep -E "^[^ ]+:[0-9]+ \[($modre)\]" "$DC" 2>/dev/null | awk '{ split($1, a, ":"); fl = $3; if (fl !~ /^=/) fl = $4; if (fl !~ /p/) print a[1], a[2] }' > "$DD_OFF" || true
 	for m in $MODULES; do
-		if grep -q "\[$m\].*=[a-z]*p" "$DC" 2>/dev/null; then continue; fi
-		if echo "module $m +p" > "$DC" 2>/dev/null; then enabled="$enabled $m"; fi
+		echo "module $m +p" >> "$DC" 2>/dev/null || note dyndbg "dynamic debug could not be enabled for $m"
 	done
-	echo 1 > "$SKIP_IMR"		# full firmware download (code loader) on the next DSP boot
+	echo 1 > "$SKIP_IMR" || die "could not write $SKIP_IMR"		# full firmware download on the next DSP boot
+	imr_changed=1
 
 	echo "-> waiting for the DSP to runtime-suspend (stay quiet)..."
 	st=""
@@ -179,39 +229,56 @@ collect)
 	lastline=$(tail -n 1 dmesg-before.txt)
 
 	rec_src=none
+	if [ "$AUDIO" = 0 ]; then
+		echo "-> --no-audio: start any recording or playback NOW (e.g. arecord -d 3 /dev/null); waiting ${NOAUDIO_WAIT:-10} s"
+		sleep "${NOAUDIO_WAIT:-10}"
+		rec_src="none (--no-audio)"
+	fi
 	if [ "$AUDIO" = 1 ]; then
 		echo "-> recording $SECONDS_REC s from $DMIC: talk / snap your fingers"
-		wav_ok() {	# 48 kHz, 2 ch, 16 bit, at least 90 % of the asked length
+		wav_ok() {	# 48 kHz, 2 ch, 16 bit; the PCM data really there; 90 %..200 % of the asked length
 			python3 -I - "$1" "$SECONDS_REC" <<'PY'
 import sys, wave
 try:
     w = wave.open(sys.argv[1], 'rb')
+    secs = int(sys.argv[2])
+    if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (48000, 2, 2):
+        sys.exit(1)
+    n = w.getnframes()
+    data = w.readframes(n)
+    real = len(data) // 4
+    sys.exit(0 if real == n and 0.9 * 48000 * secs <= real <= 2 * 48000 * secs else 1)
 except Exception:
     sys.exit(1)
-ok = w.getframerate() == 48000 and w.getnchannels() == 2 and w.getsampwidth() == 2 and \
-     w.getnframes() >= 0.9 * 48000 * int(sys.argv[2])
-sys.exit(0 if ok else 1)
 PY
 		}
 		if command -v ffmpeg >/dev/null; then
 			for args in "-sample_rate 48000 -ch_layout stereo" "-sample_rate 48000 -channels 2"; do
 				rm -f rec.tmp.wav
 				# shellcheck disable=SC2086
-				timeout $((SECONDS_REC + 10)) ffmpeg -hide_banner -loglevel error -f alsa $args -i "$DMIC" \
+				timeout -k 3 $((SECONDS_REC + 10)) ffmpeg -hide_banner -loglevel error -f alsa $args -i "$DMIC" \
 					-t "$SECONDS_REC" -c:a pcm_s16le -y rec.tmp.wav 2>> ffmpeg.log || true
 				if wav_ok rec.tmp.wav; then mv rec.tmp.wav dmic.wav; rec_src="ALSA $DMIC via ffmpeg"; break; fi
 			done
 		fi
 		if [ "$rec_src" = none ] && command -v pw-record >/dev/null; then
-			rm -f rec.tmp.wav
-			# pw-record runs until stopped; timeout ending it (124) is the normal case
-			sudo -u "$OWNER" XDG_RUNTIME_DIR="/run/user/$(id -u "$OWNER")" \
-				timeout "$SECONDS_REC" pw-record --rate 48000 --channels 2 --format s16 rec.tmp.wav 2>> pwrecord.log || true
-			if wav_ok rec.tmp.wav; then
-				mv rec.tmp.wav dmic-pipewire-default.wav
-				rec_src="PipeWire default source (NOT verified to be the internal DMIC)"
-				echo "warning: recorded from the PipeWire default source; check it is the internal mic" >&2
+			# PipeWire runs as the user, who cannot write into the root-only output dir: record into a
+			# directory of theirs, then move it in. Which source it records is not known (default source).
+			if [ -n "$R" ]; then udir=$(mktemp -d); else udir=$(sudo -u "$OWNER" mktemp -d); fi
+			rc=0
+			if [ -n "$R" ]; then
+				timeout -k 2 "$SECONDS_REC" pw-record --rate 48000 --channels 2 --format s16 "$udir/rec.wav" 2>> pwrecord.log || rc=$?
+			else
+				sudo -u "$OWNER" XDG_RUNTIME_DIR="/run/user/$(id -u "$OWNER")" \
+					timeout -k 2 "$SECONDS_REC" pw-record --rate 48000 --channels 2 --format s16 "$udir/rec.wav" 2>> pwrecord.log || rc=$?
 			fi
+			# timeout ending pw-record (124) is the normal end; anything else is an error
+			if { [ "$rc" = 0 ] || [ "$rc" = 124 ]; } && wav_ok "$udir/rec.wav"; then
+				mv "$udir/rec.wav" dmic-pipewire-default.wav
+				rec_src="PipeWire default source (NOT verified to be the internal DMIC)"
+				note recording-source "recorded from the PipeWire default source; check that it is the internal mic"
+			fi
+			rm -rf "$udir"
 		fi
 		rm -f rec.tmp.wav
 		[ "$rec_src" != none ] || note recording "no valid 48 kHz / 2 ch / 16-bit recording (see ffmpeg.log / pwrecord.log)"
@@ -228,7 +295,9 @@ PY
 	grep -iE "code loader|cl_|firmware|ROM|boot|IMR|purge|stream_tag|FW Poll|core" dmesg-trace.txt > boot-path.txt || [ $? = 1 ]
 	[ -s ipc-with-payload.txt ] || note ipc "no IPC lines in the new kernel log (did the DSP boot during the capture?)"
 
-	# --- hashes and manifest, after everything is in place
+	# --- put the settings back first, then decide the status and write the manifest
+	restore
+	[ "$restore_errors" = 0 ] || note restore "$restore_errors debug setting(s) could not be put back (see above)"
 	( cd firmware && if ls ./* >/dev/null 2>&1; then sha256sum ./* > SHA256SUMS; fi )
 	status=COMPLETE; [ -z "$partial" ] || status="PARTIAL:$partial"
 	{
@@ -240,10 +309,10 @@ PY
 		echo "runtime pm:    $st before the capture"
 		echo "recording:     $rec_src ($SECONDS_REC s requested)"
 		echo "kernel log:    $(wc -l < dmesg-trace.txt) new lines, $(wc -l < ipc-with-payload.txt) IPC lines"
-		echo "files:"
-		find . -type f ! -name MANIFEST.txt | sort | while read -r f; do echo "  $(sha256sum "$f" | cut -c1-16)  $f"; done
+		echo "files (sha256):"
+		find . -type f ! -name MANIFEST.txt | sort | while read -r f; do echo "  $(sha256sum "$f" | cut -d' ' -f1)  $f"; done
 	} > MANIFEST.txt
-	restore
+	finished=1
 	trap - EXIT
 	echo
 	cat MANIFEST.txt
