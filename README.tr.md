@@ -21,7 +21,7 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 ## Desteklenmeyenler / bilinen sorunlar
 
 - **Uyku/uyanma test edilmedi.** Test makinesi uyku kapalı çalışıyor. S3 uykusundan sonra DSP'nin büyük ihtimalle firmware'i yeniden yüklemesi gerekir. Bu henüz yazılmadı.
-- **Başka laptoplar**: DMIC ayarları, test makinesinde Linux'tan alınan bir kayıttan tekrar oynatılıyor. Kendi kaydınızı nasıl alacağınız için [sof/README.tr.md](sof/README.tr.md) dosyasına bakın.
+- **Başka laptoplar**: DMIC ayarları, test makinesinde Linux'tan alınan bir kayıttan tekrar oynatılıyor. Bkz. [Başka bir laptop için yardım](#başka-bir-laptop-için-yardım). Meteor Lake ve sonrası desteklenmiyor (bkz. [Hangi Intel nesilleri](#hangi-intel-nesilleri)).
 - Soğuk başlangıçta kaydın ilk ~15–70 ms'si DMIC ısınırken sessiz gelir.
 - `tranc/` içindeki Xcode projeleri güncellenmedi. `build-kext.sh` ile derleyin.
 
@@ -30,6 +30,25 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 - cAVS DSP'si açık bir Intel HDA denetleyicisi. PCI cihaz kimliği `kSofDeviceIds` (`tranc/VoodooHDASof.cpp`) listesinde olmalı. Şu an yalnızca `0x51C8` var.
 - DSP'yi görünür bırakan bir firmware/BIOS. Makinenizde Linux ses için `snd_sof_pci_intel_tgl` kullanıyorsa DSP görünür demektir.
 - Derlemek için Xcode Command Line Tools (`xcode-select --install`). Xcode'un kendisi gerekmez.
+
+## Hangi Intel nesilleri
+
+| Nesil | DSP / IPC | Durum |
+|---|---|---|
+| Alder Lake (12. nesil), örn. PCI `51C8` | cAVS 2.5, IPC3 | test makinesinde **çalışıyor** |
+| Tiger Lake, Raptor Lake | cAVS 2.5, IPC3 | yakın ama test edilmedi: farklı firmware dosyası ve PCI kimlikleri |
+| Meteor Lake, Arrow Lake, Lunar Lake (örn. `7F50`) | ACE, yalnızca IPC4 | **desteklenmiyor** |
+
+Meteor Lake ve sonrası farklı bir DSP nesli (ACE) ve yalnızca yeni IPC4 protokolünü kullanır. Bu fork'taki açılış sırası, güç yönetimi ve IPC3 tekrarı onlara taşınamaz; destek, yeni bir sürücü yazmak demektir ve test edilecek böyle bir makine yok. Böyle bir makineniz varsa ve yine de yardım etmek isterseniz, gereken Linux verileri [issue #2](https://github.com/new-green/VoodooHDA-SOF/issues/2) içinde listeleniyor.
+
+## Başka bir laptop için yardım
+
+Neyin işe yarayacağı nesle bağlıdır:
+
+- **cAVS (Tiger/Alder/Raptor Lake):** laptopunuzdan `sof/linux-capture/sof-trace.sh` ile alınmış bir Linux kaydı. Linux'un sizin makinenizde kullandığı IPC sırasını ve DMIC ayarlarını kaydeder. Bkz. [sof/README.tr.md](sof/README.tr.md). "Başka bir laptop için destek" şablonuyla bir issue açıp çıktı klasörünü ekleyin.
+- **ACE (Meteor Lake ve sonrası):** `snd_sof.sof_debug=0xA00` ile alınmış kernel log'u, ses denetleyicisinin `lspci -nnvv` çıktısı ve NHLT tablosu, issue #2'de anlatıldığı gibi.
+
+Live USB'de `sof-trace.sh setup` çalıştırmak yerine kernel komut satırına `snd_sof.sof_debug=0xA00` ekleyin. Live USB yeniden başlatınca `/etc` içindeki değişiklikleri unutur. Kayıtta kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur; paylaşmadan önce gözden geçirin.
 
 ## Derleme
 

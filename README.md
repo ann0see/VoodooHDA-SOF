@@ -21,7 +21,7 @@ On Alder Lake and other recent Intel laptops, the internal microphones are not o
 ## Not supported / known issues
 
 - **Sleep/wake is untested.** The test machine runs with sleep disabled. After S3, the DSP will most likely need a firmware reload, which is not implemented.
-- **Other laptops**: the DMIC setup is replayed from a Linux capture made on the test machine. See [sof/README.md](sof/README.md) for how to capture your own.
+- **Other laptops**: the DMIC setup is replayed from a Linux capture made on the test machine. See [Helping with another laptop](#helping-with-another-laptop). Meteor Lake and newer are not supported (see [Which Intel generations](#which-intel-generations)).
 - On a cold start, the first ~15–70 ms of a recording are silent while the DMIC warms up.
 - The Xcode projects in `tranc/` were not updated. Build with `build-kext.sh`.
 
@@ -30,6 +30,25 @@ On Alder Lake and other recent Intel laptops, the internal microphones are not o
 - An Intel HDA controller with the cAVS DSP enabled: PCI device ID in `kSofDeviceIds` (`tranc/VoodooHDASof.cpp`), currently only `0x51C8`.
 - A firmware/BIOS that leaves the DSP visible. If Linux uses `snd_sof_pci_intel_tgl` for audio on your machine, the DSP is visible.
 - To build: Xcode Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
+
+## Which Intel generations
+
+| Generation | DSP / IPC | Status |
+|---|---|---|
+| Alder Lake (12th gen), e.g. PCI `51C8` | cAVS 2.5, IPC3 | **works** on the test machine |
+| Tiger Lake, Raptor Lake | cAVS 2.5, IPC3 | close, but untested: other firmware file and PCI IDs |
+| Meteor Lake, Arrow Lake, Lunar Lake (e.g. `7F50`) | ACE, IPC4 only | **not supported** |
+
+Meteor Lake and newer use a different DSP generation (ACE) and only the newer IPC4 protocol. The boot sequence, power handling and IPC3 replay in this fork do not carry over; supporting them would mean a new driver, and there is no such machine to test on. If you have one and want to help anyway, [issue #2](https://github.com/new-green/VoodooHDA-SOF/issues/2) lists the Linux data that would be needed.
+
+## Helping with another laptop
+
+What is useful depends on the generation:
+
+- **cAVS (Tiger/Alder/Raptor Lake):** a Linux capture from your laptop, made with `sof/linux-capture/sof-trace.sh`. It records the IPC sequence and the DMIC setup Linux uses on your machine. See [sof/README.md](sof/README.md). Open an issue with the "Support for another laptop" template and attach the output folder.
+- **ACE (Meteor Lake and newer):** the kernel log with `snd_sof.sof_debug=0xA00`, `lspci -nnvv` of the audio controller and the NHLT table, as described in issue #2.
+
+On a live stick, add `snd_sof.sof_debug=0xA00` to the kernel command line instead of running `sof-trace.sh setup`. A live stick forgets `/etc` on reboot. The capture contains your kernel log, ACPI tables and a short microphone recording, so look through it before you post it.
 
 ## Build
 
