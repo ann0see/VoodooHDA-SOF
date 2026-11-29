@@ -832,6 +832,7 @@ void VoodooHDASof::restoreDevc()
 void VoodooHDASof::abortBoot(const char *why)
 {
 	SOFLOG("boot aborted: %s", why);
+	mLow4G = false;
 	restoreDevc();
 	if (mDspPowered)
 		coreResetPowerDown(SOF_CORE0);
@@ -965,10 +966,19 @@ bool VoodooHDASof::bootFirmware()
 		SOFLOG("error: no PP capability");
 		return false;
 	}
+	/*
+	 * Core 0 can still be powered when the last session did not shut the DSP down (panic, forced
+	 * power-off, a warm reset that left the PCH audio function as it was). Reset and power it
+	 * down first, then boot as usual, instead of giving up.
+	 */
 	if (dsp32(SOF_DSP_REG_ADSPCS) & SOF_ADSPCS_CPA(SOF_CORE0)) {
-		SOFLOG("error: core 0 already powered (ADSPCS %08x), not touching it",
+		SOFLOG("note: core 0 already powered (ADSPCS %08x), resetting it first",
 		       (unsigned)dsp32(SOF_DSP_REG_ADSPCS));
-		return false;
+		coreResetPowerDown(SOF_CORE0);
+		if (dsp32(SOF_DSP_REG_ADSPCS) & SOF_ADSPCS_CPA(SOF_CORE0)) {
+			SOFLOG("error: core 0 does not power down (ADSPCS %08x)", (unsigned)dsp32(SOF_DSP_REG_ADSPCS));
+			return false;
+		}
 	}
 
 	/*
@@ -1109,13 +1119,16 @@ void VoodooHDASof::powerDownDsp()
 {
 	if (!mDsp)
 		return;
-	if (mFwReady)
-		ensureD0();
-	if (mFwReady && mDspBoxSize) {
+	if (mFwReady && !mIpcBroken)
+		ensureD0();				/* marks IPC broken if the DSP does not wake */
+	if (mFwReady && mDspBoxSize && !mIpcBroken) {
 		dmicStop();
 		teardownTopology();
 	} else {
+		/* no IPC: the DSP is powered down below anyway */
 		dmicHwStop();
+		mCapturing = mPcmParams = mTopology = false;
+		leaveD0i3Hw();
 	}
 	loaderCleanup();
 	iccmaxCleanup();
@@ -1271,6 +1284,8 @@ bool VoodooHDASof::ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *re
 	UInt32 rep[SOF_IPC_MSG_MAX_SIZE / 4];
 	UInt32 v, waited = 0;
 
+	if (mIpcBroken)
+		return false;
 	if (size < 8 || size > sizeof msg || size > mHostBoxSize) {
 		SOFLOG("error: ipc %08x bad size %u", (unsigned)cmd, (unsigned)size);
 		return false;
@@ -1295,6 +1310,8 @@ bool VoodooHDASof::ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *re
 		if (waited >= SOF_IPC_TIMEOUT_US) {
 			SOFLOG("error: ipc %08x timeout (IDR %08x IDA %08x TDR %08x)", (unsigned)cmd,
 			       (unsigned)dsp32(SOF_CNL_HIPCIDR), (unsigned)v, (unsigned)dsp32(SOF_CNL_HIPCTDR));
+			/* a late reply would be taken for the next message's: stop talking to the DSP */
+			markIpcBroken("IPC timeout");
 			return false;
 		}
 		if (waited < 2000) { IODelay(20); waited += 20; } else { IOSleep(1); waited += 1000; }
@@ -1516,6 +1533,8 @@ bool VoodooHDASof::dmicStart()
 
 	if (mCapturing)
 		return true;
+	if (mIpcBroken && (!mDsp || !recoverDsp()))
+		return false;
 	if (!mFwReady || !mTopology || !dmicAlloc())
 		return false;
 	if (!ensureD0())
@@ -1618,6 +1637,7 @@ bool VoodooHDASof::pmGate(UInt32 flags)
 		if (waited >= SOF_IPC_TIMEOUT_US) {
 			SOFLOG("error: PM_GATE %02x timeout (IDR %08x IDA %08x)", (unsigned)flags,
 			       (unsigned)dsp32(SOF_CNL_HIPCIDR), (unsigned)v);
+			markIpcBroken("PM_GATE timeout");
 			return false;
 		}
 		if (waited < 2000) { IODelay(20); waited += 20; } else { IOSleep(1); waited += 1000; }
@@ -1660,10 +1680,77 @@ bool VoodooHDASof::setD0i3(bool enter)
 	return true;
 }
 
+/* D0i0 before an IPC; a DSP that does not wake marks IPC broken. Caller holds mLock. */
+bool VoodooHDASof::ensureD0()
+{
+	if (mIpcBroken)
+		return false;
+	if (!mD0i3 || setD0i3(false))
+		return true;
+	markIpcBroken("DSP does not leave D0i3");
+	return false;
+}
+
+/* register-level D0i3 exit for paths that cannot talk to the DSP (shutdown, broken IPC) */
+void VoodooHDASof::leaveD0i3Hw()
+{
+	UInt8 d0i3c = hda8(SOF_VS_D0I3C);
+
+	if (d0i3c & SOF_VS_D0I3C_I3) {
+		hdaW8(SOF_VS_D0I3C, (UInt8)(d0i3c & ~SOF_VS_D0I3C_I3));
+		waitD0i3cIdle();
+	}
+	mD0i3 = false;
+}
+
+/* Caller holds mLock. */
+void VoodooHDASof::markIpcBroken(const char *why)
+{
+	if (mIpcBroken)
+		return;
+	mIpcBroken = true;
+	SOFLOG("error: %s, no more IPC until the DSP is rebooted (next capture start)", why);
+}
+
+/*
+ * The DSP stopped answering: power it down and boot it again, then load the topology. Only
+ * from dmicStart (no capture running). The user's volume/mute are put back by dmicStart.
+ * At most SOF_MAX_RECOVERIES per boot, so a dead DSP does not cost a full boot on every start.
+ * Caller holds mLock.
+ */
+bool VoodooHDASof::recoverDsp()
+{
+	if (mRecoveries >= SOF_MAX_RECOVERIES)
+		return false;
+	mRecoveries++;
+	SOFLOG("DSP recovery %u of %u: rebooting the DSP", (unsigned)mRecoveries, (unsigned)SOF_MAX_RECOVERIES);
+	dmicHwStop();
+	mCapturing = mPcmParams = mTopology = false;
+	leaveD0i3Hw();
+	coreResetPowerDown(SOF_CORE0);
+	mFwReady = false;
+	mIpcBroken = false;
+	if (!bootFirmware()) {
+		mIpcBroken = true;
+		SOFLOG("DSP recovery failed: firmware boot");
+		return false;
+	}
+	mTopology = true;
+	if (!replay(0, 19)) {
+		mTopology = false;		/* partial pipeline dies with the next power-down */
+		mIpcBroken = true;
+		SOFLOG("DSP recovery failed: topology");
+		return false;
+	}
+	SOFLOG("DSP recovery done");
+	armIdle();
+	return true;
+}
+
 /* (re)start the idle countdown; idleFired checks again that nobody captures. Caller holds mLock. */
 void VoodooHDASof::armIdle()
 {
-	if (!mPmEnabled || !mIdleTimer || mStopping || mD0i3 || mCaptureUsers)
+	if (!mPmEnabled || !mIdleTimer || mStopping || mD0i3 || mCaptureUsers || mIpcBroken)
 		return;
 	mIdleTimer->setTimeoutMS(SOF_IDLE_D0I3_MS);	/* replaces a pending timeout */
 }
@@ -1676,7 +1763,7 @@ void VoodooHDASof::idleFired(OSObject *owner, IOTimerEventSource *)
 		return;
 	IOLockLock(self->mLock);
 	if (!self->mStopping && !self->mD0i3 && !self->mCaptureUsers && !self->mCapturing &&
-	    self->mFwReady && self->mTopology && self->mDsp)
+	    !self->mIpcBroken && self->mFwReady && self->mTopology && self->mDsp)
 		self->setD0i3(true);
 	IOLockUnlock(self->mLock);
 }
@@ -1718,6 +1805,13 @@ UInt32 VoodooHDASof::captureFrame()
 	return ((ldp - mLdp0) % SOF_DMIC_BUF_SIZE) / SOF_DMIC_FRAME_BYTES;
 }
 
+UInt32 VoodooHDASof::captureBytes()
+{
+	if (!mDsp || !mCapturing || mDmic.index < 0)
+		return 0;
+	return hda32(mPpCap + 0x10 + 0x10 * (UInt32)mDmic.index + 0x8) - mLdp0;
+}
+
 void *VoodooHDASof::captureBuffer()
 {
 	return mDmic.buf ? (void *)mDmic.buf->virtAddr : NULL;
@@ -1729,22 +1823,24 @@ bool VoodooHDASof::setCaptureVolume(UInt32 level)
 		level = SOF_VOL_STEPS;
 	IOLockLock(mLock);
 	bool ok = sendCtrl(SOF_REPLAY_VOLUME, kSofVolGain[level], "capture volume");
-	if (ok)
+	bool keep = ok || (mIpcBroken && mFwReady);	/* broken: dmicStart applies it after recovery */
+	if (keep)
 		mVolLevel = level;
 	armIdle();
 	IOLockUnlock(mLock);
-	return ok;
+	return keep;
 }
 
 bool VoodooHDASof::setCaptureMute(bool mute)
 {
 	IOLockLock(mLock);
 	bool ok = sendCtrl(SOF_REPLAY_SWITCH, mute ? 0 : 1, "capture switch");
-	if (ok)
+	bool keep = ok || (mIpcBroken && mFwReady);
+	if (keep)
 		mMuted = mute;
 	armIdle();
 	IOLockUnlock(mLock);
-	return ok;
+	return keep;
 }
 
 /* ============================================================================ */
@@ -1842,13 +1938,7 @@ void VoodooHDASof::shutdownQuick()
 		dmicHwStop();
 		mCapturing = false;
 	}
-	UInt8 d0i3c = hda8(SOF_VS_D0I3C);
-	if (d0i3c & SOF_VS_D0I3C_I3) {
-		hdaW8(SOF_VS_D0I3C, (UInt8)(d0i3c & ~SOF_VS_D0I3C_I3));
-		for (int i = 0; i < 100 && (hda8(SOF_VS_D0I3C) & SOF_VS_D0I3C_CIP); i++)
-			IODelay(10);
-		mD0i3 = false;
-	}
+	leaveD0i3Hw();
 	if (mDspPowered || mFwReady) {
 		coreResetPowerDown(SOF_CORE0);
 		mFwReady = false;

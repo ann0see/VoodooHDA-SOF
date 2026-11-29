@@ -291,7 +291,7 @@ IOReturn VoodooHDASofEngine::performAudioEngineStart()
 	clock_get_uptime(&now);
 	nanoseconds_to_absolutetime((uint64_t)frame * 1000000000ULL / SOF_DMIC_RATE, &back);
 	ts = now - back;
-	mLastFrame = frame;
+	mLastBytes = mSof->captureBytes();
 	mRunning = true;
 	takeTimeStamp(false, reinterpret_cast<AbsoluteTime *>(&ts));
 	if (mPosTimer)
@@ -396,11 +396,28 @@ IOReturn VoodooHDASofEngine::convertInputSamples(const void *sampleBuf, void *de
 	UInt32 n = numSampleFrames * SOF_DMIC_CHANNELS;
 	const float scale = 1.0f / 32768.0f;
 
-	if (mNrMode == kSofNrOff || !mNrLock || firstSampleFrame >= SOF_RING_FRAMES || numSampleFrames > SOF_RING_FRAMES / 2) {
+	/* IOAudioFamily never asks across the buffer end; if it ever did, give silence, not foreign memory */
+	if (firstSampleFrame >= SOF_RING_FRAMES || numSampleFrames > SOF_RING_FRAMES - firstSampleFrame) {
+		bzero(dst, n * sizeof(float));
+		return kIOReturnSuccess;
+	}
+	if (mNrMode == kSofNrOff || !mNrLock) {
 		for (UInt32 i = 0; i < n; i++)
 			dst[i] = (float)src[i] * scale;
 		return kIOReturnSuccess;
 	}
+	/* a long read goes through the denoiser in pieces, each judged like a normal read */
+	for (UInt32 off = 0; off < numSampleFrames; off += SOF_NR_CHUNK) {
+		UInt32 c = numSampleFrames - off < SOF_NR_CHUNK ? numSampleFrames - off : SOF_NR_CHUNK;
+		nrConvert(sampleBuf, dst + off * SOF_DMIC_CHANNELS, firstSampleFrame + off, c);
+	}
+	return kIOReturnSuccess;
+}
+
+/* noise-reduced conversion of one read of at most SOF_NR_CHUNK frames, no wrap inside */
+void VoodooHDASofEngine::nrConvert(const void *sampleBuf, float *dst, UInt32 firstSampleFrame, UInt32 numSampleFrames)
+{
+	const float scale = 1.0f / 32768.0f;
 
 	IOLockLock(mNrLock);
 	UInt32 want = mNrStrength;
@@ -443,26 +460,40 @@ IOReturn VoodooHDASofEngine::convertInputSamples(const void *sampleBuf, void *de
 		dst[2 * i + 1] = v;
 	}
 	IOLockUnlock(mNrLock);
-	return kIOReturnSuccess;
 }
 
 /*
- * No interrupts: poll the DMA position and, when it wrapped, take the time stamp of the wrap,
- * back-dated by the frames already written since then.
+ * No interrupts: poll the DMA position and take one time stamp per buffer wrap, back-dated by the
+ * frames written since that wrap. The linear position counts every wrap, so a late poll (system
+ * stalled longer than one buffer, 341 ms) still accounts for all of them instead of losing one.
  */
 void VoodooHDASofEngine::pollPosition()
 {
-	UInt32 frame = mSof->captureFrame();
+	UInt32 bytes = mSof->captureBytes();
+	UInt32 delta = bytes - mLastBytes;			/* mod 2^32, fine across the 4 GB wrap */
+	UInt32 wraps;
 
-	if (frame < mLastFrame) {
-		uint64_t now, back, ts;
-		clock_get_uptime(&now);
-		nanoseconds_to_absolutetime((uint64_t)frame * 1000000000ULL / SOF_DMIC_RATE, &back);
-		ts = now - back;
-		takeTimeStamp(true, reinterpret_cast<AbsoluteTime *>(&ts));
-		mWraps++;
+	/* capture restarted or stopped under us (position back at 0): resync, no time stamps */
+	if (delta > SOF_POLL_MAX_WRAPS * SOF_DMIC_BUF_SIZE) {
+		mLastBytes = bytes;
+		return;
 	}
-	mLastFrame = frame;
+	wraps = (UInt32)(((uint64_t)(mLastBytes % SOF_DMIC_BUF_SIZE) + delta) / SOF_DMIC_BUF_SIZE);
+	if (wraps) {
+		uint64_t now, back, ts;
+		UInt32 frame = (bytes % SOF_DMIC_BUF_SIZE) / SOF_DMIC_FRAME_BYTES;
+		clock_get_uptime(&now);
+		if (wraps > 1)
+			ENGLOG("position poll was late: %u buffer wraps at once", (unsigned)wraps);
+		for (UInt32 k = wraps; k > 0; k--) {		/* oldest wrap first */
+			uint64_t frames = frame + (uint64_t)(k - 1) * SOF_RING_FRAMES;
+			nanoseconds_to_absolutetime(frames * 1000000000ULL / SOF_DMIC_RATE, &back);
+			ts = now - back;
+			takeTimeStamp(true, reinterpret_cast<AbsoluteTime *>(&ts));
+			mWraps++;
+		}
+	}
+	mLastBytes = bytes;
 }
 
 void VoodooHDASofEngine::posTimerFired(OSObject *owner, IOTimerEventSource *sender)

@@ -17,6 +17,7 @@ class IOAudioStream;
 class IOAudioControl;
 
 #define SOF_ENGINE_POLL_MS		5
+#define SOF_POLL_MAX_WRAPS		8	/* more in one poll (2.7 s) = position jumped, not a late poll */
 #define SOF_ENGINE_INPUT_OFFSET		512	/* frames the HAL stays behind the DMA write position */
 
 /* noise reduction of the second engine (RNNoise, mono) */
@@ -26,6 +27,7 @@ enum { kSofNrOff = 0, kSofNrLight = 1, kSofNrStrong = 2 };
 #define SOF_NR_STRENGTH_KEY		"SofNrStrength"	/* registry property, set from user space (SofMicBar) */
 #define SOF_RING_FRAMES			(SOF_DMIC_BUF_SIZE / SOF_DMIC_FRAME_BYTES)
 #define SOF_NR_MAX_FEED			4096	/* a bigger forward jump skips ahead instead of denoising the gap */
+#define SOF_NR_CHUNK			4096	/* longer reads are denoised in pieces of this size */
 #define SOF_NR_MAX_AGE			(SOF_RING_FRAMES - 2048)	/* older input may be overwritten by DMA */
 #define SOF_NR_PREROLL			(2 * RNNK_FRAME)	/* fed before a (re)start point: no silent gap */
 #define SOF_NR_LIMIT			29204.0f	/* -1 dBFS in 16-bit scale */
@@ -58,7 +60,7 @@ private:
 	IOAudioControl *mVolCtl;	/* owned by the engine's control list */
 	IOAudioControl *mMuteCtl;
 	IOTimerEventSource *mPosTimer;
-	UInt32 mLastFrame;
+	UInt32 mLastBytes;		/* captureBytes() at the last poll */
 	bool mRunning;
 	UInt32 mWraps;
 
@@ -82,6 +84,7 @@ private:
 	volatile UInt32 mNrStrength;		/* requested by setProperties */
 	UInt32 mNrStrengthApplied;		/* in RNNoise (set under mNrLock) */
 	void nrReset();
+	void nrConvert(const void *sampleBuf, float *dst, UInt32 firstSampleFrame, UInt32 numSampleFrames);
 
 	void pollPosition();
 	bool createControls();

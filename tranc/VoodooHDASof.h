@@ -143,6 +143,7 @@ struct _DmaMemory;
 #define SOF_EXT_MAN_MAGIC		0x6e614d58U	/* "XMan" */
 #define SOF_IPC_MSG_MAX_SIZE		384
 #define SOF_IPC_TIMEOUT_US		500000
+#define SOF_MAX_RECOVERIES		3		/* DSP reboots after broken IPC, per boot */
 #define SOF_IPC_EXT_WINDOW		1
 #define SOF_EXT_MAN_ELEM_WINDOW		1
 #define SOF_IPC_REGION_DOWNBOX		0	/* host -> DSP (host_box) */
@@ -243,6 +244,7 @@ public:
 	bool captureStart();
 	void captureStop();
 	UInt32 captureFrame();
+	UInt32 captureBytes();		/* host DMA linear position since capture start, bytes (wraps at 4 GB) */
 	void *captureBuffer();
 	bool setCaptureVolume(UInt32 level);	/* 0..SOF_VOL_STEPS */
 	bool setCaptureMute(bool mute);
@@ -299,7 +301,14 @@ private:
 	bool waitD0i3cIdle();
 	bool pmGate(UInt32 flags);
 	bool setD0i3(bool enter);
-	bool ensureD0() { return !mD0i3 || setD0i3(false); }
+	bool ensureD0();
+	void leaveD0i3Hw();		/* D0I3C.I3 off at register level only (no PM_GATE) */
+
+	/* IPC health: a timeout or failed D0i3 exit marks it broken; the next capture start reboots the DSP */
+	bool mIpcBroken;
+	UInt32 mRecoveries;
+	void markIpcBroken(const char *why);
+	bool recoverDsp();
 	void armIdle();
 	static void idleFired(OSObject *owner, IOTimerEventSource *sender);
 
