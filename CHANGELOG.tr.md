@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
+## Yayınlanmadı
+
+### Değişenler (shell script'leri, bir denetimden sonra)
+- `install/install-kext.sh`: kurulum kilidi (ikinci çalıştırma durur), yer değiştirmenin ortasında çökme veya elektrik kesintisi için günlük + `--recover`, yedeğe göre doğrulanan ve başarısızlığı dürüstçe bildiren geri alma (çıkış kodu 3), benzersiz klasörde yedek ve ev klasörünün dizin servisinden alınması (`eval` yok), kaynağın daha sıkı kontrolü (plist, Mach-O x86_64, imza, sembolik bağlantı yok), 755/644 izinler ve yalnızca karantina işaretinin kaldırılması, `--dry-run`, `--help` ve belgelenmiş çıkış kodları. Onay durumu yalnızca açık onay mesajlarında devreye giriyor.
+- `install/install-sofmicbar.sh`: aynı yapı (kontroller, hazırlık kopyası, doğrulanan yer değiştirme, geri alma, kilit); yalnızca çalıştıran kullanıcının kopyasını kapatıyor ve uygulamayı o kullanıcı olarak başlatıyor; `SofMicBar.zip` içinde yanındaki uygulamayı buluyor; `--no-launch`.
+- `sof/linux-capture/sof-trace.sh`: artık kernel log'unu silmiyor, değiştirdiği hata ayıklama ayarlarını aynen geri koyuyor (Ctrl-C'de de), kendisinin yazmadığı modprobe dosyasının üzerine yazmıyor, kaydı doğruluyor (48 kHz/2 kanal/16 bit), bir `MANIFEST.txt` yazıyor ve kayıt `PARTIAL` ise 2 ile çıkıyor; `--pci`, `--dmic`, `--no-audio`, `status`.
+- `build-kext.sh`: bir şey silmeden önce araçları ve girdileri kontrol ediyor, kontrol ettiği SOF verisinin özel bir kopyasını gömüyor, `ipc-replay.json` dosyasını sürücünün sabit numaralarına göre doğruluyor, `codesign`/`nm` hatalarında duruyor ve `build/VoodooHDA.kext` dosyasını yalnızca tamamen doğrulanmış bir kext ile değiştiriyor. Ürettiği kext öncekiyle bayt bayt aynı.
+- SofMicBar, test aracı ve ikon build script'leri geçici bir klasörde derliyor ve çıktıyı yalnızca doğrulanınca değiştiriyor; test araçları da diğerleri gibi x86_64 derleniyor.
+- CI: her script için `bash -n` ve ShellCheck, iki kurulum script'i (macOS `/bin/bash` 3.2) ve Linux kayıt script'i için izole testler, sürüm düzeninde zipler ve SHA-256 listesi.
+
 ## 3.6.9-sof3 (2026-11-30), deneysel
 
 HP ProBook 440 G9'da test edildi: yeniden başlatma yine yaklaşık 24 sn sürüyor (d17 test sürümü 86 sn sürüyordu) ve denetleyici resetten ilk denemede çıkıyor.

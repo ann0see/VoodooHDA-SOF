@@ -2,6 +2,16 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
+## Unreleased
+
+### Changed (shell scripts, after an audit)
+- `install/install-kext.sh`: install lock (a second run stops), journal + `--recover` for a crash or power loss in the middle of the swap, rollback that is checked against the backup and reports failure honestly (exit 3), backups in a unique directory with the home folder taken from the directory service (no `eval`), stricter checks of the source (plist, Mach-O x86_64, signature, no symlinks), permissions 755/644 and only the quarantine flag removed, `--dry-run`, `--help` and documented exit codes. The approval case only matches clear approval messages.
+- `install/install-sofmicbar.sh`: same pattern (checks, staging, verified swap, rollback, lock); quits only the invoking user's copy and starts the app as that user; finds the app next to itself in `SofMicBar.zip`; `--no-launch`.
+- `sof/linux-capture/sof-trace.sh`: no longer clears the kernel log, puts back exactly the debug settings it changed (also on Ctrl-C), does not overwrite a modprobe file it did not write, validates the recording (48 kHz/2 ch/16 bit), writes a `MANIFEST.txt` and exits 2 when the capture is `PARTIAL`; `--pci`, `--dmic`, `--no-audio`, `status`.
+- `build-kext.sh`: checks tools and inputs before deleting anything, embeds a private snapshot of the SOF data it checked, validates `ipc-replay.json` against the driver's fixed indices, fails on `codesign`/`nm` errors, and only replaces `build/VoodooHDA.kext` with a fully checked kext. The kext it builds is byte-identical to before.
+- SofMicBar/test-tool/icon build scripts build into a temp dir and replace their output only when it checks out; the test tools are built for x86_64 like the rest.
+- CI: `bash -n` and ShellCheck on every script, hermetic tests for both installers (macOS `/bin/bash` 3.2) and the Linux capture script, release-layout zips with a SHA-256 list.
+
 ## 3.6.9-sof3 (2026-11-30), experimental
 
 Tested on the HP ProBook 440 G9: restarts take about 24 s again (the d17 test build needed 86 s), and the controller comes out of reset on the first try.

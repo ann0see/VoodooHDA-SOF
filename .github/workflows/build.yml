@@ -9,31 +9,99 @@ permissions:
   contents: read
 
 jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax (bash -n)
+        run: git ls-files '*.sh' | while IFS= read -r f; do bash -n "$f" || exit 1; done
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version | head -2
+          # warnings are reported; errors fail the job
+          git ls-files '*.sh' | xargs shellcheck -S warning || true
+          git ls-files '*.sh' | xargs shellcheck -S error
+
+      - name: SOF data (hashes)
+        run: cd sof && sha256sum -c SHA256SUMS
+
+      - name: Linux capture script (fake sysfs/debugfs, no real devices)
+        run: tests/test-sof-trace.sh
+
   build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcrun --show-sdk-path
+          xcrun clang --version | head -1
+          swiftc --version 2>&1 | head -1
+          /bin/bash --version | head -1
+
       - name: Build kext (English device names)
         run: |
           ./build-kext.sh
-          mkdir -p out
-          ditto -c -k --keepParent build/VoodooHDA.kext out/VoodooHDA-SOF-en.zip
+          mkdir -p out/en
+          ditto build/VoodooHDA.kext out/en/VoodooHDA.kext
+
+      - name: Installer tests (macOS /bin/bash 3.2, fake /Library/Extensions)
+        run: /bin/bash tests/test-install-kext.sh out/en/VoodooHDA.kext
 
       - name: Build kext (Turkish device names)
         run: |
           SOF_LANG=tr ./build-kext.sh
-          ditto -c -k --keepParent build/VoodooHDA.kext out/VoodooHDA-SOF-tr.zip
+          mkdir -p out/tr
+          ditto build/VoodooHDA.kext out/tr/VoodooHDA.kext
 
       - name: Build SofMicBar
-        run: |
-          tools/SofMicBar/build.sh
-          ditto -c -k --keepParent tools/SofMicBar/build/SofMicBar.app out/SofMicBar.zip
+        run: tools/SofMicBar/build.sh
+
+      - name: SofMicBar installer tests
+        run: /bin/bash tests/test-install-sofmicbar.sh tools/SofMicBar/build/SofMicBar.app
 
       - name: Build test tools
         run: tools/sof-test/build.sh
 
+      - name: Package (same layout as the releases) and check the contents
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          for l in en tr; do
+            d="out/zip-$l"; mkdir -p "$d"
+            ditto out/$l/VoodooHDA.kext "$d/VoodooHDA.kext"
+            cp install/install-kext.sh "$d/"
+            (cd "$d" && zip -qry "../../pkg/VoodooHDA-SOF-$l.zip" VoodooHDA.kext install-kext.sh)
+          done
+          d=out/zip-app; mkdir -p "$d"
+          ditto tools/SofMicBar/build/SofMicBar.app "$d/SofMicBar.app"
+          cp install/install-sofmicbar.sh "$d/"
+          (cd "$d" && zip -qry ../../pkg/SofMicBar.zip SofMicBar.app install-sofmicbar.sh)
+          mkdir -p out/tools && cp tools/sof-test/rec tools/sof-test/sofctl out/tools/
+          (cd out/tools && zip -qry ../../pkg/sof-test-tools.zip rec sofctl)
+          # list into a variable first: 'unzip -l | grep -q' dies of SIGPIPE under pipefail
+          for z in pkg/VoodooHDA-SOF-en.zip pkg/VoodooHDA-SOF-tr.zip; do
+            list=$(unzip -l "$z"); echo "$list"
+            grep -q ' VoodooHDA.kext/Contents/MacOS/VoodooHDA$' <<<"$list"
+            grep -q ' install-kext.sh$' <<<"$list"
+          done
+          list=$(unzip -l pkg/SofMicBar.zip)
+          grep -q ' SofMicBar.app/Contents/MacOS/SofMicBar$' <<<"$list"
+          grep -q ' install-sofmicbar.sh$' <<<"$list"
+          for l in en tr; do
+            id=$(/usr/libexec/PlistBuddy -c "Print :VoodooSofBuild" out/$l/VoodooHDA.kext/Contents/Info.plist)
+            echo "$l: $id"
+            codesign -v out/$l/VoodooHDA.kext
+          done
+          (cd pkg && shasum -a 256 ./*.zip > SHA256SUMS && cat SHA256SUMS)
+
       - uses: actions/upload-artifact@v4
         with:
           name: VoodooHDA-SOF-${{ github.sha }}
-          path: out/*.zip
+          path: |
+            pkg/*.zip
+            pkg/SHA256SUMS
