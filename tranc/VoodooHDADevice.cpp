@@ -900,6 +900,20 @@ done:
 	return result;
 }
 
+/*
+ * Restart/shutdown: power the DSP down and leave D0i3, so a warm reboot that does not reset
+ * the PCH audio function finds the controller in a known state (no core running, I3 clear).
+ */
+void VoodooHDADevice::systemWillShutdown(IOOptionBits specifier)
+{
+	if (mSof) {
+		IOLog("VoodooHDA SOF: system %s, powering the DSP down\n",
+		      specifier == kIOMessageSystemWillRestart ? "restart" : "shutdown");
+		mSof->stop();
+	}
+	super::systemWillShutdown(specifier);
+}
+
 void VoodooHDADevice::stop(IOService *provider)
 {
 	logMsg("VoodooHDADevice[%p]::stop\n", this);
@@ -1315,11 +1329,49 @@ bool VoodooHDADevice::resume()
  * Reset the controller to a quiescent and known state.
  hdac_reset(struct hdac_softc *sc, int wakeup)
  */
+/*
+ * cAVS (SOF-capable) controllers: register state to tell a stuck reset apart.
+ * D0I3C (0x104A) and the PP capability (PPCTL, normally at 0x800 + 4) are vendor
+ * registers of the Intel controller; only read on the IDs in kSofDeviceIds.
+ */
+void VoodooHDADevice::dumpResetState(const char *what)
+{
+	UInt32 pp = readData32(0x800);
+	errorMsg("%s: GCTL %08x GSTS %04x STATESTS %04x D0I3C %02x PPCH %08x PPCTL %08x PGCTL %08x CGCTL %08x\n",
+		 what, (unsigned)readData32(HDAC_GCTL), (unsigned)readData16(HDAC_GSTS),
+		 (unsigned)readData16(HDAC_STATESTS), (unsigned)readData8(0x104A), (unsigned)pp,
+		 (((pp >> 16) & 0xFFF) == 3) ? (unsigned)readData32(0x804) : 0xFFFFFFFFU,
+		 (unsigned)mPciNub->configRead32(0x44), (unsigned)mPciNub->configRead32(0x48));
+}
+
 bool VoodooHDADevice::resetController(bool wakeup)
 {
 	UInt32 gctl;
+	bool cavs = VoodooHDASof::isSofHardware(mDeviceId);
+	UInt32 cgctl = 0;
 
 	//logMsg("VoodooHDADevice[%p]::resetController(%d)\n", this, wakeup);
+
+	if (cavs) {
+		/*
+		 * A warm reboot does not always reset the PCH audio function, so it can come
+		 * up the way the last session left it. Leave D0i3 (SOF idle sets D0I3C.I3)
+		 * before touching CRST, and turn off misc. dynamic clock gating (CGCTL bit 6
+		 * MISCBDCGE) across the reset like Linux does (hda_dsp_ctrl_init_chip,
+		 * snd_hda_intel intel_init_chip).
+		 */
+		UInt8 d0i3c = readData8(0x104A);
+		if (d0i3c & 0x04) {
+			writeData8(0x104A, (UInt8)(d0i3c & ~0x04));
+			for (int count = 0; count < 1000 && (readData8(0x104A) & 0x01); count++)
+				IODelay(10);
+			errorMsg("controller was left in D0i3 (D0I3C %02x), now %02x\n",
+				 (unsigned)d0i3c, (unsigned)readData8(0x104A));
+		}
+		cgctl = mPciNub->configRead32(0x48);
+		if (cgctl & 0x40)
+			mPciNub->configWrite32(0x48, cgctl & ~0x40U);
+	}
 
 	/* Make sure WAKEEN bits are off */
 	writeData16(HDAC_WAKEEN, 0U);
@@ -1340,37 +1392,64 @@ bool VoodooHDADevice::resetController(bool wakeup)
 	writeData32(HDAC_DPIBLBASE, 0);
 	writeData32(HDAC_DPIBUBASE, 0);
 
-	/* Reset the controller. The reset must remain asserted for a minimum of 100us. */
-	gctl = readData32(HDAC_GCTL);
-	writeData32(HDAC_GCTL, gctl & ~HDAC_GCTL_CRST);
-	for (int count = 0; count < 10000; count++) {
+	bool ok = false;
+	/* Plain HDA: one try as before. cAVS: retry the whole enter/leave cycle. */
+	for (int attempt = 1; attempt <= (cavs ? 3 : 1); attempt++) {
+		if (attempt > 1) {
+			if (cavs)
+				dumpResetState("reset retry");
+			IOSleep(10);
+		}
+
+		/* Reset the controller. The reset must remain asserted for a minimum of 100us. */
 		gctl = readData32(HDAC_GCTL);
-		if (!(gctl & HDAC_GCTL_CRST))
+		writeData32(HDAC_GCTL, gctl & ~HDAC_GCTL_CRST);
+		for (int count = 0; count < 10000; count++) {
+			gctl = readData32(HDAC_GCTL);
+			if (!(gctl & HDAC_GCTL_CRST))
+				break;
+			IODelay(10);
+		}
+		if (gctl & HDAC_GCTL_CRST) {
+			errorMsg("error: unable to put controller in reset (attempt %d)\n", attempt);
+			continue;
+		}
+
+		/* If wakeup is not requested - leave the controller in reset state. */
+		if (!wakeup) {
+			ok = true;
 			break;
-		IODelay(10);
-	}
-	if (gctl & HDAC_GCTL_CRST) {
-		errorMsg("error: unable to put controller in reset\n");
-		return false;
+		}
+
+		IODelay(attempt > 1 ? 1000 : 100);
+		gctl = readData32(HDAC_GCTL);
+		writeData32(HDAC_GCTL, gctl | HDAC_GCTL_CRST);
+		for (int count = 0; count < (attempt > 1 ? 30000 : 10000); count++) {
+			gctl = readData32(HDAC_GCTL);
+			if (gctl & HDAC_GCTL_CRST)
+				break;
+			IODelay(10);
+		}
+		if (!(gctl & HDAC_GCTL_CRST)) {
+			errorMsg("error: controller stuck in reset (attempt %d)\n", attempt);
+			continue;
+		}
+		if (attempt > 1)
+			errorMsg("controller left reset on attempt %d\n", attempt);
+		ok = true;
+		break;
 	}
 
-	/* If wakeup is not requested - leave the controller in reset state. */
+	if (cavs) {
+		if (!ok)
+			dumpResetState("reset failed");
+		if (cgctl & 0x40)
+			mPciNub->configWrite32(0x48, cgctl);
+	}
+	if (!ok)
+		return false;
 	if (!wakeup)
 		return true;
-
-	IODelay(100);
-	gctl = readData32(HDAC_GCTL);
-	writeData32(HDAC_GCTL, gctl | HDAC_GCTL_CRST);
-	for (int count = 0; count < 10000; count++) {
-		gctl = readData32(HDAC_GCTL);
-		if (gctl & HDAC_GCTL_CRST)
-			break;
-		IODelay(10);
-	}
-	if (!(gctl & HDAC_GCTL_CRST)) {
-		errorMsg("error: controller stuck in reset\n");
-		return false;
-	}
 
 	/* Wait for codecs to finish their own reset sequence. The delay here
 	 * should be of 250us but for some reasons, on it's not enough on my

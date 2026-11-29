@@ -97,6 +97,16 @@ bool VoodooHDASof::isEnabled(UInt32 deviceId)
 	return false;
 }
 
+bool VoodooHDASof::isSofHardware(UInt32 deviceId)
+{
+	if ((deviceId & 0xFFFF) != INTEL_VID)
+		return false;
+	for (size_t i = 0; i < sizeof kSofDeviceIds / sizeof kSofDeviceIds[0]; i++)
+		if ((deviceId >> 16) == kSofDeviceIds[i])
+			return true;
+	return false;
+}
+
 VoodooHDASof *VoodooHDASof::withDevice(VoodooHDADevice *device)
 {
 	VoodooHDASof *sof = new VoodooHDASof;

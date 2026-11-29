@@ -230,6 +230,7 @@ class VoodooHDASof : public OSObject
 public:
 	/* true when -voodoosof is present and the controller is a supported DSP part */
 	static bool isEnabled(UInt32 deviceId);
+	static bool isSofHardware(UInt32 deviceId);	/* PCI ID in the list; silent, no boot-arg check */
 	static VoodooHDASof *withDevice(VoodooHDADevice *device);
 
 	bool start();

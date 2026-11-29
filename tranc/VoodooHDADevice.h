@@ -200,6 +200,8 @@ public:
 	virtual bool initHardware(IOService *provider) override;
 	virtual bool createAudioEngine(Channel *channel);
 	virtual void stop(IOService *provider) override;
+	virtual void systemWillShutdown(IOOptionBits specifier) override;
+	void dumpResetState(const char *what);
 	virtual void free() override;
 
 	virtual IOReturn performPowerStateChange(IOAudioDevicePowerState oldPowerState,
