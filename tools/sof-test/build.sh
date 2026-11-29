@@ -17,6 +17,12 @@ swiftc -O -target "x86_64-apple-macos$MIN_OS" -o "$W/sofctl" sofctl.swift
 for b in rec sofctl; do
   file -b "$W/$b" | grep -q 'Mach-O 64-bit executable x86_64' || die "$b is not an x86_64 executable"
 done
-mv "$W/rec" rec
-mv "$W/sofctl" sofctl
-echo "OK: $(pwd)/rec $(pwd)/sofctl"
+# publish the pair: the old pair waits in $W/old; if either move fails, both old files come back
+mkdir "$W/old"
+for b in rec sofctl; do [ ! -e "$b" ] || mv "$b" "$W/old/$b"; done
+if mv "$W/rec" rec && mv "$W/sofctl" sofctl; then
+  echo "OK: $(pwd)/rec $(pwd)/sofctl"
+else
+  for b in rec sofctl; do rm -f "$b"; [ ! -e "$W/old/$b" ] || mv "$W/old/$b" "$b"; done
+  die "publishing failed; the previous rec/sofctl are back"
+fi

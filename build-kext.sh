@@ -11,8 +11,10 @@
 #
 # Order: tool and input checks first, then a private snapshot of the SOF data (the bytes that
 # were checked are the bytes that get embedded), then the build in build/.work.<pid>. Only a
-# fully linked, checked and signed kext replaces build/VoodooHDA.kext, so a failed build never
-# destroys the last good one. Several builds can run at once; the last one to finish wins.
+# fully linked, checked and signed kext replaces build/VoodooHDA.kext: publishing takes a lock,
+# keeps the previous kext next to it (outside the work dir) until the new one is in place and
+# verified, and puts it back if that fails. build/VoodooHDA.kext.build-info records what the kext
+# was built from. Parallel builds publish one after the other; the last one to publish wins.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +29,14 @@ SOFDIR="${SOFDIR:-$ROOT/sof}"
 MIN_OS=10.13
 
 die() { echo "error: $*" >&2; exit 1; }
+# a publish that was cut short (power loss) leaves the previous kext as build/.VoodooHDA.kext.old.*
+if [ ! -e "$KEXT_OUT" ]; then
+	for o in "$OUTDIR"/.VoodooHDA.kext.old.*; do
+		[ -d "$o" ] || continue
+		mv "$o" "$KEXT_OUT" && echo "note: restored the previous build from an interrupted publish ($o)"
+		break
+	done
+fi
 
 # ---------------------------------------------------------------- preflight
 case "$SOF_LANG" in en) LANGDEF=0 ;; tr) LANGDEF=1 ;; *) die "SOF_LANG must be en or tr" ;; esac
@@ -34,7 +44,7 @@ case "$SOF_LANG" in en) LANGDEF=0 ;; tr) LANGDEF=1 ;; *) die "SOF_LANG must be e
 printf '%s' "$KEXT_VERSION" | grep -Eq '^[0-9]{1,4}(\.[0-9]{1,4}){0,2}([a-z]{1,2}[0-9]{1,4})?$' ||
 	die "KEXT_VERSION '$KEXT_VERSION' is not like 3.6.9 or 3.6.9d19"
 [ "$(uname -s)" = Darwin ] || die "this builds a macOS kext; run it on macOS"
-for t in xcrun xxd python3 shasum awk sed plutil codesign file; do
+for t in xcrun xxd python3 shasum awk sed plutil codesign file uname date; do
 	command -v "$t" >/dev/null 2>&1 || die "$t not found (install the Command Line Tools: xcode-select --install)"
 done
 [ -x /usr/libexec/PlistBuddy ] || die "/usr/libexec/PlistBuddy not found"
@@ -48,6 +58,9 @@ KHDR="$SDK/System/Library/Frameworks/Kernel.framework/Headers"
 CC_KEXT="$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.cc_kext.a"
 [ -f "$CC_KEXT" ] || die "$CC_KEXT not found"
 [ -f "$SOFDIR/SHA256SUMS" ] || die "$SOFDIR/SHA256SUMS not found (see sof/README.md)"
+REPLAY_TOOL="$ROOT/sof/replay_tool.py"
+[ -f "$REPLAY_TOOL" ] || die "$REPLAY_TOOL missing"
+
 
 WORK="$OUTDIR/.work.$$"
 trap 'rm -rf "$WORK"' EXIT
@@ -71,69 +84,10 @@ snapshot firmware/sof-adl.ri
 snapshot ipc-replay.json
 FW="$WORK/data/sof-adl.ri"
 RJ="$WORK/data/ipc-replay.json"
-MAXMSG=$(sed -n 's/^#define SOF_IPC_MSG_MAX_SIZE[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$SRC/VoodooHDASof.h")
-[ -n "$MAXMSG" ] || die "SOF_IPC_MSG_MAX_SIZE not found in VoodooHDASof.h"
-
-# The driver uses fixed replay indices (VoodooHDASof.cpp / .h): check the data before it is built in.
-python3 -I - "$RJ" "$WORK/sof_replay.cpp" "$MAXMSG" <<'PY'
-import json, re, sys
-src, dst, maxmsg = sys.argv[1], sys.argv[2], int(sys.argv[3])
-def die(msg):
-    sys.stderr.write('error: ipc-replay.json: %s\n' % msg)
-    sys.exit(1)
-try:
-    with open(src) as f:
-        msgs = json.load(f)
-except ValueError as e:
-    die('not valid JSON (%s)' % e)
-if not isinstance(msgs, list):
-    die('the top level must be a list')
-# what the driver expects at its fixed indices (count, type, cmd)
-EXPECT_COUNT = 32
-FIXED = {0: ('CTX_RESTORE', None), 9: ('SET_VALUE', None), 10: ('SET_VALUE', None),
-         19: ('PIPE_COMPLETE', None), 20: ('PCM_PARAMS', 0x60010000), 21: ('TRIG_START', None),
-         22: ('TRIG_STOP', None), 23: ('PCM_FREE', None), 31: ('PIPE_FREE', None)}
-if len(msgs) != EXPECT_COUNT:
-    die('%d messages, the driver expects %d (fixed indices in VoodooHDASof.cpp)' % (len(msgs), EXPECT_COUNT))
-out = ['/* generated from sof/ipc-replay.json */', '#include "VoodooHDASof.h"']
-rows = []
-for i, m in enumerate(msgs):
-    if not isinstance(m, dict):
-        die('message %d is not an object' % i)
-    for k in ('seq', 'cmd', 'size', 'type', 'payload'):
-        if k not in m:
-            die('message %d has no "%s"' % (i, k))
-    if not isinstance(m['seq'], int) or m['seq'] != i:
-        die('message %d: seq is %r' % (i, m['seq']))
-    if not isinstance(m['cmd'], str) or not re.match(r'^0x[0-9a-fA-F]{1,8}$', m['cmd']):
-        die('message %d: cmd %r is not a 32-bit hex number' % (i, m['cmd']))
-    cmd = int(m['cmd'], 16)
-    if not isinstance(m['size'], int) or not 8 <= m['size'] <= maxmsg:
-        die('message %d: size %r outside 8..%d' % (i, m['size'], maxmsg))
-    if not isinstance(m['type'], str) or not re.match(r'^[A-Z][A-Z0-9_]{0,31}$', m['type']):
-        die('message %d: type %r' % (i, m['type']))
-    if not isinstance(m['payload'], str) or not re.match(r'^([0-9a-fA-F]{2})*$', m['payload']):
-        die('message %d: payload is not hex' % i)
-    p = bytes.fromhex(m['payload'])
-    if len(p) != m['size'] - 8:
-        die('message %d: payload %d bytes, size says %d' % (i, len(p), m['size'] - 8))
-    if i in FIXED:
-        want_type, want_cmd = FIXED[i]
-        if m['type'] != want_type:
-            die('message %d is %s, the driver expects %s there' % (i, m['type'], want_type))
-        if want_cmd is not None and cmd != want_cmd:
-            die('message %d: cmd 0x%08x, expected 0x%08x' % (i, cmd, want_cmd))
-    out.append('static const UInt8 p%d[] = { %s };' % (i, ', '.join('0x%02x' % b for b in p)))
-    rows.append('\t{ 0x%08xU, %dU, p%d, "%s" },' % (cmd, m['size'], i, m['type']))
-out.append('extern "C" {')
-out.append('extern __attribute__((visibility("hidden"))) const SofReplayMsg gSofReplay[] = {')
-out.extend(rows)
-out.append('};')
-out.append('extern __attribute__((visibility("hidden"))) const unsigned int gSofReplayCount = %d;' % len(msgs))
-out.append('}')
-with open(dst, 'w') as f:
-    f.write('\n'.join(out) + '\n')
-PY
+# The driver uses fixed replay indices (VoodooHDASof.cpp / .h): sof/replay_tool.py checks the whole
+# contract (types, command words, sizes, patched fields; offsets read from VoodooHDASof.h) and writes
+# the table from the checked snapshot.
+python3 -I "$REPLAY_TOOL" generate "$RJ" "$SRC/VoodooHDASof.h" "$WORK/sof_replay.cpp"
 
 # ---------------------------------------------------------------- compile
 # Same as the Xcode kext template + project settings (OTHER_CFLAGS, -O3, fast-math, LTO).
@@ -266,8 +220,41 @@ if ! sigout=$(codesign --force --sign - "$KEXT" 2>&1); then
 fi
 codesign -v "$KEXT" 2>/dev/null || die "codesign verification failed"
 
+# ---------------------------------------------------------------- build record (written next to the kext)
+FWSHA=$(shasum -a 256 "$FW" | awk '{print $1}')
+RJSHA=$(shasum -a 256 "$RJ" | awk '{print $1}')
+{
+  echo "kext:          $BUNDLE_ID $KEXT_VERSION ($BUILD_ID-$SOF_LANG)"
+  echo "built:         $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sr)"
+  echo "sdk:           $(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo ?) ($SDK)"
+  echo "clang:         $(xcrun clang --version | head -1)"
+  echo "min macOS:     $MIN_OS (deployment target only; tested on macOS 26 Tahoe)"
+  echo "language:      $SOF_LANG"
+  echo "firmware:      sof-adl.ri sha256 $FWSHA"
+  echo "ipc replay:    ipc-replay.json sha256 $RJSHA ($(sed -n "s/^PROFILE = '\(.*\)'$/\1/p" "$REPLAY_TOOL"))"
+  echo "kext binary:   sha256 $(shasum -a 256 "$EXE" | awk '{print $1}')"
+} > "$WORK/build-info"
+
 # ---------------------------------------------------------------- publish: replace the last good kext only now
-rm -rf "$WORK/previous.kext"
-[ ! -e "$KEXT_OUT" ] || mv "$KEXT_OUT" "$WORK/previous.kext"
-mv "$KEXT" "$KEXT_OUT"
+PLOCK="$OUTDIR/.publish.lock"
+for _ in $(seq 1 120); do			# parallel builds publish one after the other
+  if mkdir "$PLOCK" 2>/dev/null; then echo $$ > "$PLOCK/pid"; break; fi
+  lp=$(cat "$PLOCK/pid" 2>/dev/null || true)
+  if [ -n "$lp" ] && ! kill -0 "$lp" 2>/dev/null; then rm -rf "$PLOCK"; continue; fi
+  sleep 0.5
+done
+[ -d "$PLOCK" ] && [ "$(cat "$PLOCK/pid" 2>/dev/null)" = $$ ] || die "could not get $PLOCK (another build publishing?)"
+OLD="$OUTDIR/.VoodooHDA.kext.old.$$"		# outside $WORK: the EXIT trap never deletes it
+trap 'rm -rf "$WORK"; [ "$(cat "$PLOCK/pid" 2>/dev/null)" != $$ ] || rm -rf "$PLOCK"' EXIT
+rm -rf "$OLD"
+if [ -e "$KEXT_OUT" ]; then mv "$KEXT_OUT" "$OLD" || die "cannot move the previous kext aside"; fi
+if mv "$KEXT" "$KEXT_OUT" && codesign -v "$KEXT_OUT" 2>/dev/null &&
+   [ "$(/usr/libexec/PlistBuddy -c "Print :VoodooSofBuild" "$KEXT_OUT/Contents/Info.plist" 2>/dev/null)" = "$BUILD_ID-$SOF_LANG" ]; then
+  rm -rf "$OLD"
+  mv "$WORK/build-info" "$OUTDIR/VoodooHDA.kext.build-info"
+else
+  rm -rf "$KEXT_OUT"
+  [ ! -e "$OLD" ] || mv "$OLD" "$KEXT_OUT"
+  die "publishing the new kext failed; the previous one is back in place"
+fi
 echo "OK: $KEXT_OUT ($KEXT_VERSION, SOF_LANG=$SOF_LANG, $BUILD_ID)"
