@@ -16,7 +16,7 @@ Kext firmware'i başlatır, sonra #0–19 numaralı mesajları tekrar oynatır (
 Tekrar oynatılan veriler, Linux'un **bu** makine için çıkardığı DMIC ayarlarını içerir (PDM saatleri, mikrofon sayısı, …). Aynı yapıdaki laptoplarda çalışır: Alder Lake, HDA kodek artı DSP üzerinde 2 kanallı DMIC ve Linux'ta `sof-hda-generic-2ch.tplg`. Bunlardan farklı her makine için:
 
 1. Laptopta Linux açın ve dahili mikrofonun orada SOF ile çalıştığından emin olun.
-2. `sudo bash linux-capture/sof-trace.sh setup` çalıştırın, yeniden başlatın, sonra `sudo bash linux-capture/sof-trace.sh collect` çalıştırın.
+2. `sudo bash linux-capture/sof-trace.sh setup` çalıştırın, yeniden başlatın, sonra `sudo bash linux-capture/sof-trace.sh collect` çalıştırın. Denetleyiciniz veya DMIC aygıtınız farklıysa `--pci` (`lspci -D`) ve `--dmic` (`arecord -l`) verin; `--help` bütün seçenekleri listeler. Çıktı klasöründe bir `MANIFEST.txt` vardır; yalnızca `COMPLETE` (çıkış kodu 0) diyorsa kullanın. `PARTIAL` (çıkış kodu 2) neyin eksik olduğunu listeler. `collect` değiştirdiği hata ayıklama ayarlarını geri koyar ve kernel log'unu silmez; `cleanup` modprobe seçeneğini yeniden kaldırır. Klasörde kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur; paylaşmadan önce gözden geçirin.
 3. `python3 -I linux-capture/sof_ipc_extract.py ~/sof-ref/trace-*/dmesg-trace.txt ipc-replay.json` çalıştırın.
 4. Mesaj sırasının yukarıdakiyle aynı olduğunu kontrol edin (`type` alanı). Topolojinizde mesaj sayısı farklıysa `tranc/VoodooHDASof.cpp`/`.h` içindeki numaraların (`replay(0, 19)`, #20–31, `SOF_REPLAY_VOLUME`/`SWITCH`) uyarlanması gerekir.
 5. `SHA256SUMS` dosyasını `shasum -a 256 firmware/sof-adl.ri ipc-replay.json > SHA256SUMS` ile güncelleyin.
