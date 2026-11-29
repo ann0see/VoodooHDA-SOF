@@ -339,7 +339,7 @@ IOReturn VoodooHDASofEngine::performFormatChange(IOAudioStream *, const IOAudioS
  * only depends on input that is older than itself, which the HAL never reads ahead of.
  * Latency: +20 ms. Caller holds mNrLock.
  */
-/* Caller holds mNrLock. RNNoise keeps its state; it adapts within a few frames. */
+/* Caller holds mNrLock. Fresh start: output ring, filters, limiter and RNNoise state are cleared. */
 void VoodooHDASofEngine::nrReset()
 {
 	bzero(mNrOut, SOF_RING_FRAMES * sizeof(float));

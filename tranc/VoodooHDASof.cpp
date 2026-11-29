@@ -1031,6 +1031,16 @@ bool VoodooHDASof::bootFirmware()
 	 * 32 KB (manifest) and halted (80000003) on every attempt (2026-11-26); the DMIC buffer has
 	 * always been below 4 GB.
 	 */
+	/*
+	 * Stale IPC bits from the last session or a broken IPC (warm reset, recovery): a leftover
+	 * HIPCIDA.DONE would end clDspInit's wait for the ROM's answer at once, a leftover
+	 * HIPCTDR.BUSY would be read as FW_READY. Clear them (both write-1-to-clear); no-ops when clean.
+	 */
+	if (dsp32(SOF_CNL_HIPCIDA) & SOF_IPC_DONE)
+		dspUpdate32(SOF_CNL_HIPCIDA, SOF_IPC_DONE, SOF_IPC_DONE);
+	if (dsp32(SOF_CNL_HIPCTDR) & SOF_IPC_BUSY)
+		dspUpdate32(SOF_CNL_HIPCTDR, SOF_IPC_BUSY, SOF_IPC_BUSY);
+
 	mLow4G = true;
 	mLinuxIntBits = true;
 	bool entered = false, stopped = false;
@@ -1722,6 +1732,25 @@ bool VoodooHDASof::recoverDsp()
 {
 	if (mRecoveries >= SOF_MAX_RECOVERIES)
 		return false;
+	/*
+	 * The boot borrows VoodooHDA's SD0 and SD(ISS). Hold VoodooHDA's lock meanwhile so it cannot
+	 * start (and reprogram) them halfway through, and our cleanup cannot stop a stream it just
+	 * started. Try-lock only: we hold the audio workloop gate, and a VoodooHDA thread holding its
+	 * lock may be waiting for that gate.
+	 */
+	bool locked = false;
+	for (int i = 0; i < 50 && !(locked = mDev->tryLock()); i++)
+		IOSleep(1);
+	if (!locked) {
+		SOFLOG("DSP recovery postponed: VoodooHDA busy");
+		return false;
+	}
+	if ((hda32(SOF_SD_OFFSET(0)) | hda32(SOF_SD_OFFSET(mDev->mInStreamsSup))) & SOF_SD_CTL_DMA_START) {
+		mDev->unlock(__FUNCTION__);
+		SOFLOG("DSP recovery postponed: VoodooHDA is playing or recording on SD0/SD%d",
+		       mDev->mInStreamsSup);
+		return false;
+	}
 	mRecoveries++;
 	SOFLOG("DSP recovery %u of %u: rebooting the DSP", (unsigned)mRecoveries, (unsigned)SOF_MAX_RECOVERIES);
 	dmicHwStop();
@@ -1730,7 +1759,9 @@ bool VoodooHDASof::recoverDsp()
 	coreResetPowerDown(SOF_CORE0);
 	mFwReady = false;
 	mIpcBroken = false;
-	if (!bootFirmware()) {
+	bool ok = bootFirmware();
+	mDev->unlock(__FUNCTION__);
+	if (!ok) {
 		mIpcBroken = true;
 		SOFLOG("DSP recovery failed: firmware boot");
 		return false;

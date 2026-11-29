@@ -240,6 +240,7 @@ public:
 
 	void lock(const char *callerName);
 	void unlock(const char *callerName);
+	bool tryLock() { return IOLockTryLock(mLock); }	/* SOF DSP recovery: never blocks */
 	bool trylock(const char* callerName);
 
 	void assertLock(IOLock *lock, UInt32 type);
