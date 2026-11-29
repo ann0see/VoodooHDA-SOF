@@ -3,21 +3,70 @@
 # IOAudioFamily is not in the boot kernel collection).
 #   sudo bash install/install-kext.sh                      # build/VoodooHDA.kext
 #   sudo bash install/install-kext.sh /path/VoodooHDA.kext  # e.g. from a release zip
-# The kext that is there now is copied to ~/VoodooHDA-backup/VoodooHDA-<version>-<date>.kext
-# first; if that backup fails, nothing is changed.
-# To go back: copy that backup to /Library/Extensions/VoodooHDA.kext and run
-#   sudo kmutil install --update-all   (then reboot)
+#
+# 1. backup   the installed kext is copied to ~/VoodooHDA-backup/VoodooHDA-<version>-<date>.kext
+#             and compared with the original (every file); any failure stops before anything changes
+# 2. stage    the new kext is copied next to the old one (/Library/Extensions/.VoodooHDA.kext.staging,
+#             same volume, not a *.kext name so kmutil ignores it), fixed up and verified
+# 3. swap     two renames on the same volume: old -> .VoodooHDA.kext.previous, staging -> VoodooHDA.kext
+# 4. kmutil   rebuilds the auxiliary kext collection; on failure the old kext is put back and the
+#             collection rebuilt again (automatic rollback), unless kmutil only asks for approval
+#
+# Manual way back: copy the backup to /Library/Extensions/VoodooHDA.kext, then
+#   sudo kmutil install --update-all   (and reboot)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${1:-$ROOT/build/VoodooHDA.kext}"
 SRC="${SRC%/}"
-DST="/Library/Extensions/VoodooHDA.kext"
+LE="/Library/Extensions"
+DST="$LE/VoodooHDA.kext"
+STAGE="$LE/.VoodooHDA.kext.staging"
+PREV="$LE/.VoodooHDA.kext.previous"
 USR="${SUDO_USER:-root}"
 BK="$(eval echo "~$USR")/VoodooHDA-backup"
 backup=""
+state=start		# start -> staged -> swapped -> done | rolledback
 
 fail() { echo "error: $*" >&2; exit 1; }
+
+# same files, same contents (permissions are set by us on the installed copy)
+same_tree() { diff -rq "$1" "$2" >/dev/null 2>&1; }
+
+kmutil_update() {	# $1 = log file; exit status of kmutil itself (pipefail)
+	kmutil install --update-all 2>&1 | tee "$1" | tail -n 15
+}
+
+rollback() {
+	trap '' INT TERM		# a second Ctrl-C must not cut the rollback short
+	echo >&2
+	echo "== rolling back" >&2
+	rm -rf "$DST" || true
+	if [ -d "$PREV" ]; then
+		mv "$PREV" "$DST" && echo "   previous kext restored: $DST" >&2
+	else
+		echo "   there was no kext before; VoodooHDA removed" >&2
+	fi
+	local log; log="$(mktemp -t voodoohda-kmutil-rollback)"
+	if kmutil_update "$log" >&2; then
+		echo "   kext collection rebuilt with the previous state; nothing changed after reboot" >&2
+		rm -f "$log"
+	else
+		echo "   error: kmutil failed again ($log). Backup: ${backup:-none}" >&2
+	fi
+	state=rolledback
+}
+
+on_exit() {
+	local rc=$?
+	case "$state" in
+	staged)		rm -rf "$STAGE" ;;
+	swapped)	echo "error: interrupted after the swap" >&2; rollback ;;
+	esac
+	exit $rc
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 [ "$(id -u)" = 0 ] || fail "run with sudo: sudo bash $0"
 [ -d "$SRC" ] || fail "$SRC not found - run ./build-kext.sh first, or pass the kext path"
@@ -26,51 +75,60 @@ id=$(defaults read "$SRC/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
 [ "$id" = org.voodoo.driver.VoodooHDA ] || fail "$SRC is not VoodooHDA.kext (bundle id '${id}')"
 [ -f "$SRC/Contents/MacOS/VoodooHDA" ] || fail "$SRC has no executable"
 ver=$(defaults read "$SRC/Contents/Info" CFBundleVersion)
+[ ! -e "$STAGE" ] || rm -rf "$STAGE"
+[ ! -e "$PREV" ] || fail "$PREV exists (left by an interrupted run?) - check it, then remove it"
 
-# 1. backup: any failure here stops the script before the installed kext is touched
+# 1. backup + integrity check
 if [ -d "$DST" ]; then
-  old=$(defaults read "$DST/Contents/Info" CFBundleVersion 2>/dev/null || echo unknown)
-  backup="$BK/VoodooHDA-$old-$(date +%Y%m%d-%H%M%S).kext"
-  echo "== backing up the installed VoodooHDA $old -> $backup"
-  mkdir -p "$BK" || fail "cannot create $BK - nothing was changed"
-  cp -R "$DST" "$backup" || fail "backup failed - nothing was changed"
-  [ -f "$backup/Contents/MacOS/VoodooHDA" ] || [ ! -f "$DST/Contents/MacOS/VoodooHDA" ] ||
-    fail "backup is incomplete ($backup) - nothing was changed"
-  chown -R "$USR" "$BK" || echo "warning: could not give $BK to $USR (backup itself is fine)"
+	old=$(defaults read "$DST/Contents/Info" CFBundleVersion 2>/dev/null || echo unknown)
+	backup="$BK/VoodooHDA-$old-$(date +%Y%m%d-%H%M%S).kext"
+	echo "== backing up the installed VoodooHDA $old -> $backup"
+	mkdir -p "$BK" || fail "cannot create $BK - nothing was changed"
+	if ! cp -R "$DST" "$backup" || ! same_tree "$DST" "$backup"; then
+		rm -rf "$backup"
+		fail "backup failed or does not match the installed kext - nothing was changed"
+	fi
+	echo "   verified: $(find "$backup" -type f | wc -l | tr -d ' ') files identical"
+	chown -R "$USR" "$BK" || echo "warning: could not give $BK to $USR (the backup itself is fine)"
 fi
 
-# 2. install: from here on a failure leaves /Library/Extensions half done, so say how to go back
-restore_hint() {
-  echo >&2
-  echo "error: installation did not finish." >&2
-  if [ -n "$backup" ]; then
-    echo "To go back: sudo rm -rf '$DST' && sudo cp -R '$backup' '$DST' && sudo kmutil install --update-all" >&2
-  fi
-}
-trap restore_hint ERR
-
+# 2. stage on the same volume, verify
 echo "== installing VoodooHDA $ver"
-rm -rf "$DST"
-cp -R "$SRC" "$DST"
-xattr -cr "$DST" 2>/dev/null || true	# no extended attributes is fine
-chown -R root:wheel "$DST"
-chmod -R 755 "$DST"
-touch /Library/Extensions
+state=staged
+cp -R "$SRC" "$STAGE"
+same_tree "$SRC" "$STAGE" || fail "staged copy does not match $SRC - nothing was changed"
+xattr -cr "$STAGE" 2>/dev/null || true	# no extended attributes is fine
+chown -R root:wheel "$STAGE"
+chmod -R 755 "$STAGE"
 
-# 3. auxiliary kext collection: pipefail makes kmutil's exit status the pipeline's
+# 3. swap (renames on one volume)
+[ -d "$DST" ] && mv "$DST" "$PREV"
+state=swapped
+mv "$STAGE" "$DST"
+touch "$LE"
+
+# 4. kext collection; roll back on failure
 echo "== rebuilding the auxiliary kext collection (1-2 minutes)..."
 log="$(mktemp -t voodoohda-kmutil)"
-trap - ERR
-if ! kmutil install --update-all 2>&1 | tee "$log" | tail -n 15; then
-  echo >&2
-  echo "error: kmutil failed. Full output: $log" >&2
-  echo "If it says the extension needs approval: System Settings > Privacy & Security > Allow," >&2
-  echo "then run 'sudo kmutil install --update-all' again and reboot." >&2
-  restore_hint
-  exit 1
+if kmutil_update "$log"; then
+	state=done
+	rm -rf "$PREV" "$log"
+	echo
+	echo "If macOS says 'System software was blocked': System Settings > Privacy & Security > Allow."
+	echo "Then REBOOT. Check afterwards: kextstat | grep VoodooHDA   (should be $ver)"
+	exit 0
 fi
-rm -f "$log"
 
-echo
-echo "If macOS says 'System software was blocked': System Settings > Privacy & Security > Allow."
-echo "Then REBOOT. Check afterwards: kextstat | grep VoodooHDA   (should be $ver)"
+echo >&2
+echo "error: kmutil failed. Full output: $log" >&2
+if grep -qi "approv" "$log"; then
+	# not a broken kext: macOS wants the user's OK first; rolling back would only make it ask again
+	state=done
+	rm -rf "$PREV"
+	echo "It asks for approval: System Settings > Privacy & Security > Allow," >&2
+	echo "then run 'sudo kmutil install --update-all' again and reboot." >&2
+	[ -z "$backup" ] || echo "Backup of the previous kext: $backup" >&2
+	exit 2
+fi
+rollback
+exit 1
