@@ -1,13 +1,30 @@
 #!/bin/bash
 # Regenerate AppIcon.icns from docs/logo.svg (needs only the Command Line Tools).
+# Rendered and checked in a temp dir; AppIcon.icns is replaced only by a complete, readable icns.
 set -euo pipefail
 cd "$(dirname "$0")"
+die() { echo "error: $*" >&2; exit 1; }
+SVG=../../docs/logo.svg
+for t in swiftc iconutil sips; do command -v "$t" >/dev/null 2>&1 || die "$t not found"; done
+[ -f "$SVG" ] && [ -f render-svg.swift ] || die "logo.svg or render-svg.swift missing"
+
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 swiftc -O -o "$T/render" render-svg.swift
 mkdir "$T/AppIcon.iconset"
 for s in 16 32 128 256 512; do
-  "$T/render" ../../docs/logo.svg "$T/AppIcon.iconset/icon_${s}x${s}.png" $s
-  "$T/render" ../../docs/logo.svg "$T/AppIcon.iconset/icon_${s}x${s}@2x.png" $((s * 2))
+  for scale in 1 2; do
+    px=$((s * scale)); suf=""; [ "$scale" = 1 ] || suf="@2x"
+    png="$T/AppIcon.iconset/icon_${s}x${s}${suf}.png"
+    "$T/render" "$SVG" "$png" "$px"
+    w=$(sips -g pixelWidth "$png" 2>/dev/null | awk '/pixelWidth/{print $2}')
+    h=$(sips -g pixelHeight "$png" 2>/dev/null | awk '/pixelHeight/{print $2}')
+    [ "$w" = "$px" ] && [ "$h" = "$px" ] || die "$png is ${w}x${h}, expected ${px}x${px}"
+    sips -g hasAlpha "$png" 2>/dev/null | grep -q 'hasAlpha: yes' || die "$png has no alpha channel"
+  done
 done
-iconutil -c icns -o AppIcon.icns "$T/AppIcon.iconset"
+iconutil -c icns -o "$T/AppIcon.icns" "$T/AppIcon.iconset"
+iconutil -c iconset -o "$T/check.iconset" "$T/AppIcon.icns"		# round trip: is the icns readable?
+[ "$(find "$T/check.iconset" -name '*.png' | wc -l | tr -d ' ')" = 10 ] || die "icns does not contain the 10 images"
+cp "$T/AppIcon.icns" AppIcon.icns.tmp.$$
+mv AppIcon.icns.tmp.$$ AppIcon.icns
 echo "OK: $(pwd)/AppIcon.icns"
