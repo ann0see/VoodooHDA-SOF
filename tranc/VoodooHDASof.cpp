@@ -1821,6 +1821,43 @@ bool VoodooHDASof::start()
 	return true;
 }
 
+/*
+ * Restart/shutdown. d17 called stop() here, which wakes the DSP and tears the topology down
+ * over IPC; restarts took ~50 s longer. This only touches registers with short polls: stop the
+ * DMIC DMA, leave D0i3, reset and power down core 0. The DSP is booted from scratch next time
+ * anyway. If mLock is busy, the DSP is left as it is rather than risking a hang.
+ */
+void VoodooHDASof::shutdownQuick()
+{
+	if (!mDsp)
+		return;
+	if (mLock && !IOLockTryLock(mLock)) {
+		SOFLOG("shutdown: busy, DSP left as it is");
+		return;
+	}
+	mStopping = true;
+	if (mIdleTimer)
+		mIdleTimer->cancelTimeout();
+	if (mCapturing) {
+		dmicHwStop();
+		mCapturing = false;
+	}
+	UInt8 d0i3c = hda8(SOF_VS_D0I3C);
+	if (d0i3c & SOF_VS_D0I3C_I3) {
+		hdaW8(SOF_VS_D0I3C, (UInt8)(d0i3c & ~SOF_VS_D0I3C_I3));
+		for (int i = 0; i < 100 && (hda8(SOF_VS_D0I3C) & SOF_VS_D0I3C_CIP); i++)
+			IODelay(10);
+		mD0i3 = false;
+	}
+	if (mDspPowered || mFwReady) {
+		coreResetPowerDown(SOF_CORE0);
+		mFwReady = false;
+	}
+	SOFLOG("shutdown: DSP powered down (D0I3C %02x)", (unsigned)hda8(SOF_VS_D0I3C));
+	if (mLock)
+		IOLockUnlock(mLock);
+}
+
 void VoodooHDASof::stop()
 {
 	SOFDBG("stop");

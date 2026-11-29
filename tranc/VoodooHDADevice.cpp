@@ -901,16 +901,14 @@ done:
 }
 
 /*
- * Restart/shutdown: power the DSP down and leave D0i3, so a warm reboot that does not reset
- * the PCH audio function finds the controller in a known state (no core running, I3 clear).
+ * Restart/shutdown: power the DSP down and leave D0i3 (registers only, see shutdownQuick), so
+ * a warm reboot that does not reset the PCH audio function finds the controller in a known
+ * state (no core running, I3 clear).
  */
 void VoodooHDADevice::systemWillShutdown(IOOptionBits specifier)
 {
-	if (mSof) {
-		IOLog("VoodooHDA SOF: system %s, powering the DSP down\n",
-		      specifier == kIOMessageSystemWillRestart ? "restart" : "shutdown");
-		mSof->stop();
-	}
+	if (mSof)
+		mSof->shutdownQuick();
 	super::systemWillShutdown(specifier);
 }
 

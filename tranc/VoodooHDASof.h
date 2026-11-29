@@ -235,6 +235,7 @@ public:
 
 	bool start();
 	void stop();
+	void shutdownQuick();	/* restart/shutdown: registers only, no IPC, never blocks on mLock */
 	virtual void free() override;
 
 	/* capture API for VoodooHDASofEngine (locked) */
