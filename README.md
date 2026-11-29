@@ -45,11 +45,12 @@ The firmware and the IPC replay data are in `sof/` and are checked against `sof/
 
 **Before you start**, keep a copy of your current `VoodooHDA.kext` and EFI.
 
-1. Install the kext, using one of these two ways:
-   - **OpenCore (usual):** replace `EFI/OC/Kexts/VoodooHDA.kext` with `build/VoodooHDA.kext`. Make sure there is a `Kernel → Add` entry for it in `config.plist`, as for stock VoodooHDA.
-   - **/Library/Extensions:** run `sudo bash install/install-kext.sh`. It backs the old kext up to `~/VoodooHDA-backup/`.
-2. Add **`-voodoosof`** to `boot-args` (`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`) and reboot.
-3. Optional: run `sudo bash install/install-sofmicbar.sh` for the menu bar app, then turn on "Start at login" in its menu. The app follows the system language (Turkish or English). To force one, run `defaults write local.voodoohda.sofmicbar language tr` (or `en`) and restart the app.
+> **Install it in `/Library/Extensions`, not through OpenCore.** VoodooHDA depends on IOAudioFamily, which on macOS 11 and later is in the system kernel collection. OpenCore injects kexts into the boot kernel collection, where IOAudioFamily is not available. The injection then fails with `OC: Prelinked injection VoodooHDA.kext (VoodooHDA.kext) - Invalid Parameter` and the kext never loads. This is true for stock VoodooHDA as well. If `VoodooHDA.kext` is in `EFI/OC/Kexts` or in `Kernel → Add` of your `config.plist`, remove it from both.
+
+1. SIP has to allow kexts that are not signed by Apple: `csr-active-config` needs at least bit 0 (`CSR_ALLOW_UNTRUSTED_KEXTS`, 0x1). The test machine uses `03080000`.
+2. Install the kext: `sudo bash install/install-kext.sh` (uses `build/VoodooHDA.kext`), or with a downloaded release, `sudo bash install/install-kext.sh /path/to/VoodooHDA.kext`. The script backs the old kext up to `~/VoodooHDA-backup/` and rebuilds the auxiliary kext collection. If macOS says that system software was blocked, allow it in System Settings → Privacy & Security.
+3. Add **`-voodoosof`** to `boot-args` (`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`) and reboot.
+4. Optional: run `sudo bash install/install-sofmicbar.sh` for the menu bar app, then turn on "Start at login" in its menu. The app follows the system language (Turkish or English). To force one, run `defaults write local.voodoohda.sofmicbar language tr` (or `en`) and restart the app.
 
 To roll back, remove `-voodoosof`. VoodooHDA then behaves like stock again.
 

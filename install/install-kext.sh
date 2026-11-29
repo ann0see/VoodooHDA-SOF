@@ -1,18 +1,21 @@
 #!/bin/bash
-# Install build/VoodooHDA.kext into /Library/Extensions (alternative to OpenCore injection).
-#   sudo bash install/install-kext.sh
+# Install VoodooHDA.kext into /Library/Extensions (OpenCore cannot inject it on macOS 11+:
+# IOAudioFamily is not in the boot kernel collection).
+#   sudo bash install/install-kext.sh                      # build/VoodooHDA.kext
+#   sudo bash install/install-kext.sh /path/VoodooHDA.kext  # e.g. from a release zip
 # The kext that is there now is moved to ~/VoodooHDA-backup/VoodooHDA-<version>-<date>.kext.
 # To go back: copy that backup to /Library/Extensions/VoodooHDA.kext and run
 #   sudo kmutil install --update-all   (then reboot)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$ROOT/build/VoodooHDA.kext"
+SRC="${1:-$ROOT/build/VoodooHDA.kext}"
+SRC="${SRC%/}"
 DST="/Library/Extensions/VoodooHDA.kext"
 USR="${SUDO_USER:-root}"
 BK="$(eval echo "~$USR")/VoodooHDA-backup"
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo: sudo bash $0"; exit 1; }
-[ -d "$SRC" ] || { echo "error: $SRC not found - run ./build-kext.sh first"; exit 1; }
+[ -d "$SRC" ] || { echo "error: $SRC not found - run ./build-kext.sh first, or pass the kext path"; exit 1; }
 [ "$(defaults read "$SRC/Contents/Info" CFBundleIdentifier)" = org.voodoo.driver.VoodooHDA ] || { echo "error: unexpected bundle"; exit 1; }
 ver=$(defaults read "$SRC/Contents/Info" CFBundleVersion)
 

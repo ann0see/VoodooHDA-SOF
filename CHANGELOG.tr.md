@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
+## Yayınlanmadı
+
+### Düzeltilenler
+- **Kurulum talimatı:** README, OpenCore ile enjeksiyonu olağan yol olarak gösteriyordu. OpenCore, macOS 11 ve sonrasında VoodooHDA'yı enjekte edemez (`OC: Prelinked injection VoodooHDA.kext - Invalid Parameter`), çünkü IOAudioFamily açılış kernel koleksiyonunda değil, sistem kernel koleksiyonundadır. Kext `/Library/Extensions` içine kurulmalıdır. `install/install-kext.sh` artık sürüm zipleri için kext yolunu da alıyor.
+- Sıcak yeniden başlatmadan sonra denetleyici bazen resetten çıkamıyordu (hiç ses aygıtı yok). Reset artık önce D0i3'ten çıkıyor, sırasında saat geçitlemesini kapatıyor ve takılan reseti yeniden deniyor.
+- DSP, yeniden başlatma ve kapatmada kapatılıyor (yalnızca register'larla).
+- Açılışta core 0 hâlâ açıksa (panik, zorla kapatma) vazgeçmek yerine önce sıfırlanıyor.
+- DSP yanıt vermeyi keserse IPC durduruluyor ve bir sonraki kayıt başlangıcında DSP yeniden başlatılıyor (açılış başına en fazla 3 kez).
+- Gürültü azaltmalı cihaz uzun okumaları da işliyor; geç kalan bir konum kontrolünde tampon tur zaman damgaları kaybolmuyor.
+
 ## 3.6.9-sof2 (2026-11-28), deneysel
 
 ### Düzeltilenler

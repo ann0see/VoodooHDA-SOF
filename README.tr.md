@@ -45,11 +45,12 @@ Firmware ve IPC tekrar verisi `sof/` klasöründedir. Derleme sırasında `sof/S
 
 **Başlamadan önce** mevcut `VoodooHDA.kext` ve EFI'nizin bir kopyasını saklayın.
 
-1. Kext'i şu iki yoldan biriyle kurun:
-   - **OpenCore (olağan yol):** `EFI/OC/Kexts/VoodooHDA.kext` dosyasını `build/VoodooHDA.kext` ile değiştirin. `config.plist` dosyasında, normal VoodooHDA'da olduğu gibi, onun için bir `Kernel → Add` kaydı bulunduğundan emin olun.
-   - **/Library/Extensions:** `sudo bash install/install-kext.sh` çalıştırın. Eski kext'i `~/VoodooHDA-backup/` klasörüne yedekler.
-2. `boot-args` değerine **`-voodoosof`** ekleyin (`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`) ve yeniden başlatın.
-3. İsteğe bağlı: menü çubuğu uygulaması için `sudo bash install/install-sofmicbar.sh` çalıştırın, sonra uygulamanın menüsünden "Açılışta başlat"ı açın. Uygulama sistem dilini izler (Türkçe veya İngilizce). Dili zorlamak için `defaults write local.voodoohda.sofmicbar language tr` (veya `en`) çalıştırıp uygulamayı yeniden başlatın.
+> **Kext'i OpenCore ile değil, `/Library/Extensions` içine kurun.** VoodooHDA, IOAudioFamily'ye bağlıdır. IOAudioFamily macOS 11 ve sonrasında sistem kernel koleksiyonundadır. OpenCore ise kext'leri açılış (boot) kernel koleksiyonuna enjekte eder ve IOAudioFamily orada yoktur. Bu yüzden enjeksiyon `OC: Prelinked injection VoodooHDA.kext (VoodooHDA.kext) - Invalid Parameter` hatasıyla başarısız olur ve kext hiç yüklenmez. Bu, normal VoodooHDA için de geçerlidir. `VoodooHDA.kext` dosyası `EFI/OC/Kexts` içinde veya `config.plist` dosyanızın `Kernel → Add` bölümünde varsa iki yerden de silin.
+
+1. SIP, Apple imzası olmayan kext'lere izin vermelidir: `csr-active-config` değerinde en az bit 0 (`CSR_ALLOW_UNTRUSTED_KEXTS`, 0x1) açık olmalı. Test makinesi `03080000` kullanıyor.
+2. Kext'i kurun: `sudo bash install/install-kext.sh` (`build/VoodooHDA.kext` dosyasını kullanır) veya indirilen bir sürümle `sudo bash install/install-kext.sh /yol/VoodooHDA.kext`. Script eski kext'i `~/VoodooHDA-backup/` klasörüne yedekler ve yardımcı kext koleksiyonunu yeniden oluşturur. macOS sistem yazılımının engellendiğini söylerse Sistem Ayarları → Gizlilik ve Güvenlik'ten izin verin.
+3. `boot-args` değerine **`-voodoosof`** ekleyin (`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`) ve yeniden başlatın.
+4. İsteğe bağlı: menü çubuğu uygulaması için `sudo bash install/install-sofmicbar.sh` çalıştırın, sonra uygulamanın menüsünden "Açılışta başlat"ı açın. Uygulama sistem dilini izler (Türkçe veya İngilizce). Dili zorlamak için `defaults write local.voodoohda.sofmicbar language tr` (veya `en`) çalıştırıp uygulamayı yeniden başlatın.
 
 Geri almak için `-voodoosof` parametresini silin. VoodooHDA o zaman yeniden normal haliyle çalışır.
 

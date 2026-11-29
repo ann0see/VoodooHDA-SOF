@@ -2,6 +2,16 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
+## Unreleased
+
+### Fixed
+- **Install instructions:** the README called OpenCore injection the usual way. OpenCore cannot inject VoodooHDA on macOS 11+ (`OC: Prelinked injection VoodooHDA.kext - Invalid Parameter`), because IOAudioFamily is in the system kernel collection, not in the boot one. The kext has to go into `/Library/Extensions`. `install/install-kext.sh` now also takes the kext path, for release zips.
+- The controller sometimes stayed in reset after a warm restart (no audio device at all). The reset now leaves D0i3 first, turns off misc. clock gating across it and retries a stuck reset.
+- The DSP is powered down at restart/shutdown (registers only).
+- If core 0 is still powered at boot (panic, forced power-off), it is reset first instead of giving up.
+- If the DSP stops answering, IPC stops and the next capture start reboots the DSP (at most 3 times per boot).
+- The noise-reduction device denoises long reads too, and buffer-wrap time stamps survive a late position poll.
+
 ## 3.6.9-sof2 (2026-11-28), experimental
 
 ### Fixed
