@@ -16,6 +16,9 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 - **Internal Microphone (Noise Reduction) / Dahili Mikrofon (Gürültü Azaltma)**: aynı akış üzerinde ikinci bir giriş cihazı. Sırasıyla 90 Hz yüksek geçiren filtre, [RNNoise](https://github.com/xiph/rnnoise) (çekirdekte çalışır, tek çekirdeğin yaklaşık %1–2'si) ve −1 dBFS limiter uygular. İki cihaz aynı anda kullanılabilir. Seviye ve sessize alma ikisinde eşli kalır.
 - **SofMicBar**: canlı bir gürültü azaltma gücü kaydırıcısı (%0–100) ve sessize alma düğmesi olan menü çubuğu uygulaması (macOS'ta girişi sessize alma düğmesi yoktur). **⌃⌥M** (Control-Option-M) kısayolu her uygulamada mikrofonu sessize alır ve açar. Bu kısayol menüden kapatılabilir. Oturum açılışında başlayabilir.
 - **Boşta güç tasarrufu**: son kayıt bittikten 5 sn sonra DSP D0i3 uyku moduna geçer. Bir uygulama kayda başlayınca yaklaşık 7 ms'de uyanır.
+- **Kendi kendini iyileştirme**: bir uygulama kayıt yaparken mikrofon ses vermeyi keserse (kayıt konumu 500 ms donarsa) ya da DSP yanıt vermeyi bırakırsa, sürücü akışı kendiliğinden yeniden başlatır. Önce yalnızca akışı yeniden başlatır, bu olmazsa DSP'yi baştan açar. Uygulama, yeniden başlatılana kadar sessizlik almak yerine kısa bir kesintiden sonra kayda devam eder. Bu, açılış başına en fazla 5 kez ve 10 sn arayla olur.
+- **Sağlam yeniden başlatma**: DSP yeniden başlatma ve kapatmada kapatılır. Sıcak yeniden başlatma, panik veya zorla kapatma sonrası kötü durumda kalmış bir denetleyici, firmware açılmadan önce sıfırlanır.
+- **Sağlık sayaçları**: `sofctl status` (veya `ioreg -l -w0 | grep SofHealth`) sürücünün durumunu, açılış süresini, IPC zaman aşımlarını, D0i3 giriş ve çıkışlarını, kurtarmaları, bekçi yeniden başlatmalarını ve son hatayı gösterir. Bkz. [Çalıştığını kontrol etmek](#çalıştığını-kontrol-etmek).
 - VoodooHDA'nın mevcut özellikleri (HDA kodek, hoparlör, kulaklık, jak mikrofonu) değişmedi. `-voodoosof` açılış parametresi olmadan SOF kodunun hiçbiri çalışmaz.
 
 ## Desteklenmeyenler / bilinen sorunlar
@@ -117,6 +120,7 @@ Kayıt sırasında konum donarsa ya da DSP yanıt vermeyi keserse sürücü mikr
 2. Linux'un `sof-hda-generic-2ch.tplg` için gönderdiği IPC3 mesajlarını tekrar oynatır: pipeline, ses seviyesi bileşeni ve DMIC DAI ayarı.
 3. `VoodooHDASofEngine` (bir `IOAudioEngine`) örnekleri doğrudan DMIC host DMA halkasından alır. Konumlar yoklanarak (polling) okunur, kesme kullanılmaz. Böylece VoodooHDA'nın kesme yoluna dokunulmaz. Gürültü azaltmalı motor RNNoise'u `convertInputSamples` içinde çalıştırır.
 4. Boştayken D0I3C register'ına yazar ve compact `PM_GATE` IPC'si gönderir. Bu, `hda_dsp_set_D0_state()` ile aynı sıradır.
+5. Sürücünün kendi iş kuyruğunda, hiçbir zaman ses iş kuyruğunda olmayan bir bekçi çalışır. Bir motor kayıt konumunun donduğunu görürse ya da biri kayıt yaparken bir IPC zaman aşımına uğrarsa, bekçi DMIC akışını yeniden başlatır (`TRIG_STOP`/`PCM_FREE`, sonra yeniden `PCM_PARAMS`/`TRIG_START`). IPC bozulduysa önce DSP'yi kapatıp yeniden açar. Her yeniden başlatma yeni bir "kayıt nesli" başlatır: motorlar zaman damgalarını buna göre yeniden ayarlar ve gürültü azaltma sıfırdan başlar.
 
 Register düzeni ve sıralar Linux SOF sürücüsünden (`sound/soc/sof/intel/`) uyarlandı. Kaynak koddaki yorumlar her parçanın hangi Linux fonksiyonundan geldiğini belirtir.
 

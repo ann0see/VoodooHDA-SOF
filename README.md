@@ -16,6 +16,9 @@ On Alder Lake and other recent Intel laptops, the internal microphones are not o
 - **Internal Microphone (Noise Reduction)**: a second input device on the same stream. It applies a 90 Hz high-pass, [RNNoise](https://github.com/xiph/rnnoise) (running in the kernel, about 1–2 % of one core), and a −1 dBFS limiter. Both devices can be used at the same time, and their level and mute stay in sync.
 - **SofMicBar**: a menu bar app with a live noise-reduction strength slider (0–100 %) and a mute toggle (macOS has no input mute button). The global shortcut **⌃⌥M** (Control-Option-M) mutes and unmutes from any app and can be turned off in the menu. It can start at login.
 - **Idle power saving**: 5 s after the last recording stops, the DSP goes into D0i3. It wakes in about 7 ms when an app starts recording.
+- **Self-healing**: if the microphone stops delivering audio while an app records (the capture position freezes for 500 ms), or the DSP stops answering, the driver restarts the stream by itself. It first restarts only the stream and, if that fails, reboots the DSP. The app keeps recording after a short gap instead of getting silence until it is restarted. This happens at most 5 times per boot, 10 s apart.
+- **Robust restarts**: the DSP is powered down at restart and shutdown, and a controller left in a bad state by a warm reboot, a panic or a forced power-off is reset before the firmware boots.
+- **Health counters**: `sofctl status` (or `ioreg -l -w0 | grep SofHealth`) shows the driver state, boot time, IPC timeouts, D0i3 entries and exits, recoveries, watchdog restarts and the last error. See [Checking that it works](#checking-that-it-works).
 - The existing VoodooHDA features (HDA codec, speakers, headphones, jack mic) are unchanged. Without the `-voodoosof` boot-arg, none of the SOF code runs.
 
 ## Not supported / known issues
@@ -117,6 +120,7 @@ If the capture position freezes while recording, or the DSP stops answering, the
 2. It replays the IPC3 messages that Linux sends for `sof-hda-generic-2ch.tplg`: pipeline, volume component, and DMIC DAI config.
 3. `VoodooHDASofEngine`, an `IOAudioEngine`, takes its samples directly from the DMIC host DMA ring. Positions are polled; no interrupts are used, so VoodooHDA's interrupt path is untouched. The noise-reduced engine runs RNNoise in `convertInputSamples`.
 4. When idle, it writes D0I3C plus a compact `PM_GATE` IPC, the same sequence as `hda_dsp_set_D0_state()`.
+5. A watchdog runs on the driver's own work loop, never on the audio work loop. When an engine sees the capture position frozen, or an IPC times out while someone records, the watchdog restarts the DMIC stream (`TRIG_STOP`/`PCM_FREE` and `PCM_PARAMS`/`TRIG_START` again). If IPC is broken, it powers the DSP down and boots it again first. Every restart starts a new "capture generation": the engines re-anchor their time stamps on it, and the noise reduction starts fresh.
 
 The register layout and sequences are ported from the Linux SOF driver (`sound/soc/sof/intel/`). Source comments name the Linux function each part comes from.
 
