@@ -57,7 +57,7 @@ Pull request'ler memnuniyetle karşılanır. Lütfen küçük ve tek konulu tutu
   ```
 
   Gerçek sisteme hiç dokunmazlar. CI da bunları her script için `bash -n` ve ShellCheck ile birlikte çalıştırır. Shell script'leri macOS'un `/bin/bash` 3.2 sürümüyle çalışmaya devam etmeli.
-- **Kernel kodu** (`tranc/`): gerçek donanımda test edin. Pull request'te hangi laptopu, macOS sürümünü ve boot-args değerini kullandığınızı yazın ve açılış log'unu yapıştırın. Kext hatası makineyi kernel panic'e sokabilir, geri dönebileceğiniz çalışan bir kext saklayın.
+- **Kernel kodu** (`tranc/`): gerçek donanımda test edin, ardından `tools/sof-test/stress.sh` çalıştırın. Pull request'te hangi laptopu, macOS sürümünü ve boot-args değerini kullandığınızı yazın ve açılış log'unu yapıştırın. Kext hatası makineyi kernel panic'e sokabilir, geri dönebileceğiniz çalışan bir kext saklayın.
 - **Belgeler:** README, CHANGELOG ve bu dosya İngilizce ve Türkçe olarak var. Birini yazamıyorsanız pull request'te belirtin, çevirisi yapılır.
 - **SOF verileri:** `sof/firmware/` ve `sof/ipc-replay.json`, `sof/SHA256SUMS` ile doğrulanır. `sof/replay_tool.py check sof/ipc-replay.json tranc/VoodooHDASof.h` tekrar verisini sürücünün beklentisine göre (türler, komutlar, boyutlar) kontrol eder; `build-kext.sh` bunu her derlemede çalıştırır.
 

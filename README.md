@@ -103,7 +103,13 @@ kextstat | grep VoodooHDA
 
 A normal boot logs about ten lines: `enabled`, `FW_READY: version 2.2.0 …`, `firmware boot complete`, `ready`, `capture engine published`, and `DSP idle: D0i3` a few seconds later.
 
-`tools/sof-test/` contains two small command-line tools: `rec` records from a device and prints its level, and `sofctl` reads or sets mute and NR strength.
+`tools/sof-test/` (build with `tools/sof-test/build.sh`) contains small command-line tools:
+
+- `rec` records from a device and prints its level.
+- `sofctl` reads or sets mute and NR strength. `sofctl status` prints the driver's health counters (state, IPC timeouts, D0i3 entries and exits, recoveries, watchdog restarts, last error); `ioreg -l -w0 | grep SofHealth` shows the same.
+- `stress.sh` opens and closes both microphones many times, at once and overlapping, changes mute and NR strength while recording, and lets the DSP sleep and wake. It then checks the kernel log for errors. It needs a few minutes and records nothing to disk.
+
+If the capture position freezes while recording, or the DSP stops answering, the driver restarts the microphone stream by itself (first only the stream, then the whole DSP if needed; at most 5 times per boot, 10 s apart). `sofctl test stall` and `sofctl test ipc` simulate both cases, but only when booted with `-voodoosofdbg`.
 
 ## How it works (short)
 

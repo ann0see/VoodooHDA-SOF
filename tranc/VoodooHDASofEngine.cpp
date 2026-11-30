@@ -169,7 +169,13 @@ IOReturn VoodooHDASofEngine::setProperties(OSObject *properties)
 	OSNumber *num;
 	UInt32 pct;
 
-	if (!dict || mNrMode == kSofNrOff)
+	if (!dict)
+		return kIOReturnUnsupported;
+	/* fault injection for testing the watchdog (sofctl test stall|ipc); only with -voodoosofdbg */
+	OSString *fault = OSDynamicCast(OSString, dict->getObject("SofTestFault"));
+	if (fault)
+		return mSof->testFault(fault->getCStringNoCopy()) ? kIOReturnSuccess : kIOReturnNotPermitted;
+	if (mNrMode == kSofNrOff)
 		return kIOReturnUnsupported;
 	num = OSDynamicCast(OSNumber, dict->getObject(SOF_NR_STRENGTH_KEY));
 	if (!num)
@@ -292,6 +298,9 @@ IOReturn VoodooHDASofEngine::performAudioEngineStart()
 	nanoseconds_to_absolutetime((uint64_t)frame * 1000000000ULL / SOF_DMIC_RATE, &back);
 	ts = now - back;
 	mLastBytes = mSof->captureBytes();
+	mGen = mSof->captureGeneration();
+	mMovedAt = now;
+	mStallReported = false;
 	mRunning = true;
 	takeTimeStamp(false, reinterpret_cast<AbsoluteTime *>(&ts));
 	if (mPosTimer)
@@ -420,6 +429,11 @@ void VoodooHDASofEngine::nrConvert(const void *sampleBuf, float *dst, UInt32 fir
 	const float scale = 1.0f / 32768.0f;
 
 	IOLockLock(mNrLock);
+	UInt32 gen = mSof->captureGeneration();
+	if (gen != mNrGen) {		/* the stream was (re)started: old ring positions mean nothing now */
+		mNrGen = gen;
+		mNrSync = false;
+	}
 	UInt32 want = mNrStrength;
 	if (want != mNrStrengthApplied && want <= SOF_NR_STRENGTH_MAX) {
 		rnnk_set_floor(kSofNrFloor[want]);
@@ -469,20 +483,54 @@ void VoodooHDASofEngine::nrConvert(const void *sampleBuf, float *dst, UInt32 fir
  */
 void VoodooHDASofEngine::pollPosition()
 {
+	UInt32 gen = mSof->captureGeneration();
 	UInt32 bytes = mSof->captureBytes();
 	UInt32 delta = bytes - mLastBytes;			/* mod 2^32, fine across the 4 GB wrap */
 	UInt32 wraps;
+	uint64_t now;
 
-	/* capture restarted or stopped under us (position back at 0): resync, no time stamps */
+	clock_get_uptime(&now);
+	if (gen != mGen) {
+		/*
+		 * The watchdog restarted the stream: the ring starts again at frame 0. Re-anchor with a
+		 * new loop (forward jump; the HAL copes with that better than with time going back).
+		 */
+		uint64_t back, ts;
+		UInt32 frame = (bytes % SOF_DMIC_BUF_SIZE) / SOF_DMIC_FRAME_BYTES;
+		nanoseconds_to_absolutetime((uint64_t)frame * 1000000000ULL / SOF_DMIC_RATE, &back);
+		ts = now - back;
+		takeTimeStamp(true, reinterpret_cast<AbsoluteTime *>(&ts));
+		mWraps++;
+		ENGLOG("capture stream was restarted, time stamps re-anchored");
+		mGen = gen;
+		mLastBytes = bytes;
+		mMovedAt = now;
+		mStallReported = false;
+		return;
+	}
+	/* frozen position while running: tell the SOF core once (it rate-limits the restarts) */
+	if (bytes != mLastBytes) {
+		mMovedAt = now;
+		mStallReported = false;
+	} else if (!mStallReported) {
+		uint64_t ns;
+		absolutetime_to_nanoseconds(now - mMovedAt, &ns);
+		if (ns > (uint64_t)SOF_STALL_MS * 1000000ULL) {
+			ENGLOG("capture position frozen for %llu ms", (unsigned long long)(ns / 1000000ULL));
+			mStallReported = true;
+			mSof->captureStalled();
+		}
+	}
+
+	/* position jumped (stopped under us, back at 0): resync, no time stamps */
 	if (delta > SOF_POLL_MAX_WRAPS * SOF_DMIC_BUF_SIZE) {
 		mLastBytes = bytes;
 		return;
 	}
 	wraps = (UInt32)(((uint64_t)(mLastBytes % SOF_DMIC_BUF_SIZE) + delta) / SOF_DMIC_BUF_SIZE);
 	if (wraps) {
-		uint64_t now, back, ts;
+		uint64_t back, ts;
 		UInt32 frame = (bytes % SOF_DMIC_BUF_SIZE) / SOF_DMIC_FRAME_BYTES;
-		clock_get_uptime(&now);
 		if (wraps > 1)
 			ENGLOG("position poll was late: %u buffer wraps at once", (unsigned)wraps);
 		for (UInt32 k = wraps; k > 0; k--) {		/* oldest wrap first */

@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Added (stability)
+- **Watchdog:** if the capture position freezes for 500 ms while recording, or IPC breaks while someone records, the driver restarts the DMIC stream by itself on its own workloop: first only the stream, then a full DSP reboot if needed (at most 5 restarts per boot, 10 s apart). The engines re-anchor their time stamps and the noise reduction starts fresh, so the recording continues instead of staying silent until the app restarts it.
+- **Health counters:** `SofHealth` on the VoodooHDA device (state, boot time, IPC timeouts/errors, D0i3 entries/exits, capture starts, recoveries, stalls, watchdog restarts, last error); `sofctl status` prints it.
+- `tools/sof-test/stress.sh`: a few minutes of open/close, concurrent, overlapping and cold-start recordings, mute/NR changes and D0i3 cycles, then a kernel log check. `sofctl test stall|ipc` injects faults (only with `-voodoosofdbg`).
+
 ### Changed (shell scripts, after an audit)
 - `install/install-kext.sh`: install lock (a second run stops), journal + `--recover` for a crash or power loss in the middle of the swap, rollback that is checked against the backup and reports failure honestly (exit 3), backups in a unique directory with the home folder taken from the directory service (no `eval`), stricter checks of the source (plist, Mach-O x86_64, signature, no symlinks), permissions 755/644 and only the quarantine flag removed, `--dry-run`, `--help` and documented exit codes. The approval case only matches clear approval messages.
 - `install/install-sofmicbar.sh`: same pattern (checks, staging, verified swap, rollback, lock); quits only the invoking user's copy and starts the app as that user; finds the app next to itself in `SofMicBar.zip`; `--no-launch`.

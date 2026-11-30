@@ -144,6 +144,9 @@ struct _DmaMemory;
 #define SOF_IPC_MSG_MAX_SIZE		384
 #define SOF_IPC_TIMEOUT_US		500000
 #define SOF_MAX_RECOVERIES		3		/* DSP reboots after broken IPC, per boot */
+#define SOF_STALL_MS			500		/* capture position frozen this long = stalled */
+#define SOF_WATCH_MIN_GAP_MS		10000		/* at most one watchdog restart per 10 s */
+#define SOF_MAX_WATCHDOG		5		/* watchdog restarts per boot */
 #define SOF_IPC_EXT_WINDOW		1
 #define SOF_EXT_MAN_ELEM_WINDOW		1
 #define SOF_IPC_REGION_DOWNBOX		0	/* host -> DSP (host_box) */
@@ -245,6 +248,12 @@ public:
 	void captureStop();
 	UInt32 captureFrame();
 	UInt32 captureBytes();		/* host DMA linear position since capture start, bytes (wraps at 4 GB) */
+	/* changes every time the DMIC stream is (re)started; engines re-anchor their time stamps */
+	UInt32 captureGeneration() const { return mCaptureGen; }
+	/* an engine saw the position frozen while capturing: restart the stream (rate limited, async) */
+	void captureStalled();
+	/* -voodoosofdbg only: "stall" stops the DMIC host DMA behind the driver's back, "ipc" marks IPC broken */
+	bool testFault(const char *what);
 	void *captureBuffer();
 	bool setCaptureVolume(UInt32 level);	/* 0..SOF_VOL_STEPS */
 	bool setCaptureMute(bool mute);
@@ -307,6 +316,22 @@ private:
 	/* IPC health: a timeout or failed D0i3 exit marks it broken; the next capture start reboots the DSP */
 	bool mIpcBroken;
 	UInt32 mRecoveries;
+
+	/* watchdog: restarts a stalled or broken capture on mIdleLoop, never on the audio workloop */
+	IOTimerEventSource *mWatchTimer;
+	volatile UInt32 mWatchPending;
+	volatile UInt32 mCaptureGen;
+	uint64_t mLastWatchNs;
+	UInt32 mWatchRuns;
+	static void watchFired(OSObject *owner, IOTimerEventSource *sender);
+	void scheduleWatch(const char *why);
+
+	/* health counters, published as the "SofHealth" property of the VoodooHDA device */
+	UInt32 mBootMs, mIpcTimeouts, mIpcErrors, mD0i3Exits, mCaptureStarts;
+	UInt32 mRecoveriesOk, mRecoveriesFailed, mStalls;
+	char mLastError[96];
+	void setLastError(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+	void publishHealth();
 	void markIpcBroken(const char *why);
 	bool recoverDsp();
 	void armIdle();

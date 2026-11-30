@@ -24,6 +24,8 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #include <pexpert/pexpert.h>
 
+#include <stdarg.h>
+
 #define SOFLOG(fmt, ...)	IOLog("VoodooHDA SOF: " fmt "\n", ##__VA_ARGS__)
 #define SOFDBG(fmt, ...)	do { if (mDbg) SOFLOG(fmt, ##__VA_ARGS__); } while (0)
 
@@ -1321,6 +1323,7 @@ bool VoodooHDASof::ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *re
 			SOFLOG("error: ipc %08x timeout (IDR %08x IDA %08x TDR %08x)", (unsigned)cmd,
 			       (unsigned)dsp32(SOF_CNL_HIPCIDR), (unsigned)v, (unsigned)dsp32(SOF_CNL_HIPCTDR));
 			/* a late reply would be taken for the next message's: stop talking to the DSP */
+			mIpcTimeouts++;
 			markIpcBroken("IPC timeout");
 			return false;
 		}
@@ -1336,6 +1339,10 @@ bool VoodooHDASof::ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *re
 		memcpy(reply, rep, rsize < replyMax ? rsize : replyMax);
 
 	SInt32 err = (SInt32)rep[2];
+	if (err) {
+		mIpcErrors++;
+		setLastError("ipc %08x: DSP error %d", (unsigned)cmd, (int)err);
+	}
 	if (mDbg || err)
 		SOFLOG("ipc %08x (%u B) -> reply cmd %08x size %u error %d (%u us)", (unsigned)cmd, (unsigned)size,
 		       (unsigned)rep[1], (unsigned)rep[0], (int)err, (unsigned)waited);
@@ -1594,6 +1601,8 @@ bool VoodooHDASof::dmicStart()
 		return false;
 	}
 	mCapturing = true;
+	mCaptureGen++;
+	mCaptureStarts++;
 	SOFLOG("DMIC capture started");
 	SOFDBG("DMIC capture running: ctl %08x ldp0 %08x", (unsigned)hda32(s->sd), (unsigned)mLdp0);
 	return true;
@@ -1647,6 +1656,7 @@ bool VoodooHDASof::pmGate(UInt32 flags)
 		if (waited >= SOF_IPC_TIMEOUT_US) {
 			SOFLOG("error: PM_GATE %02x timeout (IDR %08x IDA %08x)", (unsigned)flags,
 			       (unsigned)dsp32(SOF_CNL_HIPCIDR), (unsigned)v);
+			mIpcTimeouts++;
 			markIpcBroken("PM_GATE timeout");
 			return false;
 		}
@@ -1686,6 +1696,8 @@ bool VoodooHDASof::setD0i3(bool enter)
 	mD0i3 = enter;
 	if (enter)
 		mD0i3Entries++;
+	else
+		mD0i3Exits++;
 	SOFLOG("DSP %s (D0I3C %02x)", enter ? "idle: D0i3" : "awake: D0i0", (unsigned)hda8(SOF_VS_D0I3C));
 	return true;
 }
@@ -1719,7 +1731,11 @@ void VoodooHDASof::markIpcBroken(const char *why)
 	if (mIpcBroken)
 		return;
 	mIpcBroken = true;
-	SOFLOG("error: %s, no more IPC until the DSP is rebooted (next capture start)", why);
+	SOFLOG("error: %s, no more IPC until the DSP is rebooted", why);
+	setLastError("%s", why);
+	if (mCaptureUsers)		/* someone is recording right now: do not wait for the next start */
+		scheduleWatch(why);
+	publishHealth();
 }
 
 /*
@@ -1763,6 +1779,8 @@ bool VoodooHDASof::recoverDsp()
 	mDev->unlock(__FUNCTION__);
 	if (!ok) {
 		mIpcBroken = true;
+		mRecoveriesFailed++;
+		setLastError("DSP recovery failed: firmware boot");
 		SOFLOG("DSP recovery failed: firmware boot");
 		return false;
 	}
@@ -1770,9 +1788,12 @@ bool VoodooHDASof::recoverDsp()
 	if (!replay(0, 19)) {
 		mTopology = false;		/* partial pipeline dies with the next power-down */
 		mIpcBroken = true;
+		mRecoveriesFailed++;
+		setLastError("DSP recovery failed: topology");
 		SOFLOG("DSP recovery failed: topology");
 		return false;
 	}
+	mRecoveriesOk++;
 	SOFLOG("DSP recovery done");
 	armIdle();
 	return true;
@@ -1799,6 +1820,147 @@ void VoodooHDASof::idleFired(OSObject *owner, IOTimerEventSource *)
 	IOLockUnlock(self->mLock);
 }
 
+/* ---- watchdog: restart a stalled or broken capture ---- */
+
+/* Caller holds mLock or is the engine's poll timer; never blocks, never takes mLock. */
+void VoodooHDASof::scheduleWatch(const char *why)
+{
+	if (!mWatchTimer || mStopping || !mWatchTimer->getWorkLoop())
+		return;
+	if (OSCompareAndSwap(0, 1, &mWatchPending)) {
+		SOFLOG("watchdog: %s while capturing, restart scheduled", why);
+		mWatchTimer->setTimeoutMS(1);
+	}
+}
+
+void VoodooHDASof::captureStalled()
+{
+	mStalls++;
+	scheduleWatch("capture position frozen");
+}
+
+/*
+ * On mIdleLoop (not the audio workloop): with mLock held, restart the DMIC stream for the engines
+ * that are still running. First the light way (TRIG_STOP/PCM_FREE + PCM_PARAMS/TRIG_START), then,
+ * if IPC is broken or that fails, a full DSP reboot through dmicStart -> recoverDsp. Rate limited:
+ * one run per SOF_WATCH_MIN_GAP_MS, SOF_MAX_WATCHDOG runs per boot. The engines notice the new
+ * capture generation and re-anchor their time stamps.
+ */
+void VoodooHDASof::watchFired(OSObject *owner, IOTimerEventSource *)
+{
+	VoodooHDASof *self = OSDynamicCast(VoodooHDASof, owner);
+	uint64_t now, ns;
+
+	if (!self)
+		return;
+	IOLockLock(self->mLock);
+	self->mWatchPending = 0;
+	if (self->mStopping || !self->mDsp || !self->mCaptureUsers) {
+		IOLockUnlock(self->mLock);
+		return;
+	}
+	clock_get_uptime(&now);
+	absolutetime_to_nanoseconds(now, &ns);
+	if (self->mWatchRuns >= SOF_MAX_WATCHDOG ||
+	    (self->mLastWatchNs && ns - self->mLastWatchNs < (uint64_t)SOF_WATCH_MIN_GAP_MS * 1000000ULL)) {
+		if (self->mWatchRuns >= SOF_MAX_WATCHDOG)
+			self->setLastError("watchdog limit reached (%u restarts)", (unsigned)self->mWatchRuns);
+		IOLockUnlock(self->mLock);
+		return;
+	}
+	self->mLastWatchNs = ns;
+	self->mWatchRuns++;
+	SOFLOG("watchdog: restarting the DMIC stream (%u of %u)", (unsigned)self->mWatchRuns, (unsigned)SOF_MAX_WATCHDOG);
+	bool ok = false;
+	if (!self->mIpcBroken && self->mFwReady && self->mTopology) {
+		self->dmicStop();
+		ok = self->dmicStart();
+	}
+	if (!ok) {
+		if (self->mCapturing) {
+			self->dmicHwStop();
+			self->mCapturing = false;
+		}
+		self->mPcmParams = false;
+		if (!self->mIpcBroken) {
+			self->mIpcBroken = true;	/* dmicStart reboots the DSP when IPC is broken */
+			self->setLastError("watchdog: light restart failed");
+		}
+		ok = self->dmicStart();
+	}
+	SOFLOG("watchdog: %s", ok ? "capture running again" : "restart failed, the microphone stays silent");
+	if (!ok)
+		self->setLastError("watchdog: restart failed");
+	self->publishHealth();
+	IOLockUnlock(self->mLock);
+}
+
+bool VoodooHDASof::testFault(const char *what)
+{
+	if (!mDbg || !what)
+		return false;
+	bool ok = false;
+	IOLockLock(mLock);
+	if (!strcmp(what, "stall") && mCapturing && mDmic.index >= 0) {
+		hdaUpdate32(mDmic.sd, SOF_SD_CTL_DMA_START, 0);	/* the position freezes; state says capturing */
+		SOFLOG("test: DMIC host DMA stopped behind the driver's back");
+		ok = true;
+	} else if (!strcmp(what, "ipc") && mFwReady) {
+		markIpcBroken("test: IPC marked broken");
+		ok = true;
+	}
+	IOLockUnlock(mLock);
+	return ok;
+}
+
+/* ---- health ---- */
+
+void VoodooHDASof::setLastError(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(mLastError, sizeof mLastError, fmt, ap);
+	va_end(ap);
+}
+
+/* "SofHealth" on the VoodooHDA device: ioreg -l -w0 | grep SofHealth, or sofctl status. Caller holds mLock. */
+void VoodooHDASof::publishHealth()
+{
+	OSDictionary *d = OSDictionary::withCapacity(16);
+	if (!d || !mDev) {
+		if (d)
+			d->release();
+		return;
+	}
+	const char *state = !mFwReady ? (mIpcBroken ? "dsp-down" : "no-firmware") : mIpcBroken ? "ipc-broken" :
+			    mCapturing ? "capturing" : mD0i3 ? "idle-d0i3" : "idle";
+	struct { const char *k; UInt32 v; } n[] = {
+		{ "BootMs", mBootMs }, { "CaptureStarts", mCaptureStarts }, { "CaptureUsers", mCaptureUsers },
+		{ "D0i3Entries", mD0i3Entries }, { "D0i3Exits", mD0i3Exits }, { "IpcTimeouts", mIpcTimeouts },
+		{ "IpcErrors", mIpcErrors }, { "Recoveries", mRecoveriesOk }, { "RecoveriesFailed", mRecoveriesFailed },
+		{ "Stalls", mStalls }, { "WatchdogRestarts", mWatchRuns }, { "Notifications", mNotifyCount },
+	};
+	for (size_t i = 0; i < sizeof n / sizeof n[0]; i++) {
+		OSNumber *num = OSNumber::withNumber((unsigned long long)n[i].v, 32);
+		if (num) {
+			d->setObject(n[i].k, num);
+			num->release();
+		}
+	}
+	OSString *st = OSString::withCString(state);
+	if (st) {
+		d->setObject("State", st);
+		st->release();
+	}
+	OSString *le = OSString::withCString(mLastError[0] ? mLastError : "none");
+	if (le) {
+		d->setObject("LastError", le);
+		le->release();
+	}
+	mDev->setProperty("SofHealth", d);
+	d->release();
+}
+
 /* ---- public capture API (VoodooHDASofEngine) ---- */
 
 bool VoodooHDASof::captureReady()
@@ -1813,6 +1975,8 @@ bool VoodooHDASof::captureStart()
 	bool ok = mDsp && (mCaptureUsers > 0 || dmicStart());
 	if (ok)
 		mCaptureUsers++;
+	if (mCaptureUsers == 1 || !ok)
+		publishHealth();
 	IOLockUnlock(mLock);
 	return ok;
 }
@@ -1823,6 +1987,7 @@ void VoodooHDASof::captureStop()
 	if (mCaptureUsers > 0 && --mCaptureUsers == 0 && mDsp && mFwReady) {
 		dmicStop();
 		armIdle();
+		publishHealth();
 	}
 	IOLockUnlock(mLock);
 }
@@ -1905,6 +2070,9 @@ bool VoodooHDASof::start()
 	clock_get_uptime(&t1);
 	absolutetime_to_nanoseconds(t1 - t0, &ns);
 	SOFLOG("boot sequence %s after %llu ms", ok ? "finished" : "FAILED", (unsigned long long)(ns / 1000000));
+	mBootMs = (UInt32)(ns / 1000000);
+	if (!ok)
+		setLastError("firmware boot failed");
 	if (!ok || mStep < kSofStepIpc || !mFwReady)
 		return ok;
 
@@ -1931,8 +2099,8 @@ bool VoodooHDASof::start()
 	}
 	SOFLOG("ready: firmware booted, topology loaded, DMIC buffers allocated%s",
 	       mPmEnabled ? "" : " (idle D0i3 off: voodoosofpm=0)");
+	mIdleLoop = IOWorkLoop::workLoop();		/* idle timer and watchdog: never the audio workloop */
 	if (mPmEnabled) {
-		mIdleLoop = IOWorkLoop::workLoop();
 		mIdleTimer = mIdleLoop ? IOTimerEventSource::timerEventSource(this, &VoodooHDASof::idleFired) : NULL;
 		if (!mIdleTimer || mIdleLoop->addEventSource(mIdleTimer) != kIOReturnSuccess) {
 			SOFLOG("warning: no idle timer, DSP stays in D0i0");
@@ -1942,8 +2110,17 @@ bool VoodooHDASof::start()
 			}
 		}
 	}
+	mWatchTimer = mIdleLoop ? IOTimerEventSource::timerEventSource(this, &VoodooHDASof::watchFired) : NULL;
+	if (!mWatchTimer || mIdleLoop->addEventSource(mWatchTimer) != kIOReturnSuccess) {
+		SOFLOG("warning: no watchdog timer, a stalled capture is not restarted automatically");
+		if (mWatchTimer) {
+			mWatchTimer->release();
+			mWatchTimer = NULL;
+		}
+	}
 	IOLockLock(mLock);
 	armIdle();
+	publishHealth();
 	IOLockUnlock(mLock);
 	return true;
 }
@@ -1965,6 +2142,8 @@ void VoodooHDASof::shutdownQuick()
 	mStopping = true;
 	if (mIdleTimer)
 		mIdleTimer->cancelTimeout();
+	if (mWatchTimer)
+		mWatchTimer->cancelTimeout();
 	if (mCapturing) {
 		dmicHwStop();
 		mCapturing = false;
@@ -1994,6 +2173,15 @@ void VoodooHDASof::stop()
 		mIdleTimer->release();
 		mIdleTimer = NULL;
 	}
+	if (mWatchTimer) {				/* watchFired takes mLock as well */
+		mWatchTimer->cancelTimeout();
+		if (mIdleLoop)
+			mIdleLoop->removeEventSource(mWatchTimer);
+		/*
+		 * Not released here: an engine's poll timer can still call captureStalled() without mLock
+		 * until the engines are gone. They hold a reference to us, so free() releases it.
+		 */
+	}
 	if (mIdleLoop) {
 		mIdleLoop->release();
 		mIdleLoop = NULL;
@@ -2013,6 +2201,10 @@ void VoodooHDASof::stop()
 void VoodooHDASof::free()
 {
 	stop();
+	if (mWatchTimer) {
+		mWatchTimer->release();
+		mWatchTimer = NULL;
+	}
 	dmicFree();		/* only now: the capture engine may have used the buffer until here */
 	if (mLock) {
 		IOLockFree(mLock);

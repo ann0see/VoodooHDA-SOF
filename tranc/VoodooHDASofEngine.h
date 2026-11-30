@@ -61,6 +61,10 @@ private:
 	IOAudioControl *mMuteCtl;
 	IOTimerEventSource *mPosTimer;
 	UInt32 mLastBytes;		/* captureBytes() at the last poll */
+	UInt32 mGen;			/* VoodooHDASof::captureGeneration() the time stamps belong to */
+	uint64_t mMovedAt;		/* uptime (abs) when the position last moved */
+	bool mStallReported;
+	UInt32 mNrGen;			/* capture generation the NR state belongs to (under mNrLock) */
 	bool mRunning;
 	UInt32 mWraps;
 

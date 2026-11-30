@@ -4,6 +4,11 @@
 
 ## Yayınlanmadı
 
+### Eklenenler (stabilite)
+- **Bekçi:** kayıt sırasında konum 500 ms donarsa ya da biri kayıt yaparken IPC bozulursa, sürücü DMIC akışını kendi iş kuyruğunda kendiliğinden yeniden başlatır: önce yalnızca akışı, gerekirse bütün DSP'yi (açılış başına en fazla 5 kez, 10 sn arayla). Motorlar zaman damgalarını yeniden ayarlar ve gürültü azaltma sıfırdan başlar; kayıt, uygulama onu yeniden başlatana kadar sessiz kalmak yerine devam eder.
+- **Sağlık sayaçları:** VoodooHDA cihazında `SofHealth` (durum, açılış süresi, IPC zaman aşımları/hataları, D0i3 giriş/çıkışları, kayıt başlangıçları, kurtarmalar, donmalar, bekçi yeniden başlatmaları, son hata); `sofctl status` yazdırır.
+- `tools/sof-test/stress.sh`: birkaç dakikalık açma/kapama, aynı anda, iç içe ve soğuk başlangıçlı kayıtlar, sessize alma/gürültü azaltma değişiklikleri ve D0i3 döngüleri, ardından kernel log kontrolü. `sofctl test stall|ipc` hata enjekte eder (yalnızca `-voodoosofdbg` ile).
+
 ### Değişenler (shell script'leri, bir denetimden sonra)
 - `install/install-kext.sh`: kurulum kilidi (ikinci çalıştırma durur), yer değiştirmenin ortasında çökme veya elektrik kesintisi için günlük + `--recover`, yedeğe göre doğrulanan ve başarısızlığı dürüstçe bildiren geri alma (çıkış kodu 3), benzersiz klasörde yedek ve ev klasörünün dizin servisinden alınması (`eval` yok), kaynağın daha sıkı kontrolü (plist, Mach-O x86_64, imza, sembolik bağlantı yok), 755/644 izinler ve yalnızca karantina işaretinin kaldırılması, `--dry-run`, `--help` ve belgelenmiş çıkış kodları. Onay durumu yalnızca açık onay mesajlarında devreye giriyor.
 - `install/install-sofmicbar.sh`: aynı yapı (kontroller, hazırlık kopyası, doğrulanan yer değiştirme, geri alma, kilit); yalnızca çalıştıran kullanıcının kopyasını kapatıyor ve uygulamayı o kullanıcı olarak başlatıyor; `SofMicBar.zip` içinde yanındaki uygulamayı buluyor; `--no-launch`.
