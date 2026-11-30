@@ -1699,6 +1699,7 @@ bool VoodooHDASof::setD0i3(bool enter)
 	else
 		mD0i3Exits++;
 	SOFLOG("DSP %s (D0I3C %02x)", enter ? "idle: D0i3" : "awake: D0i0", (unsigned)hda8(SOF_VS_D0I3C));
+	publishHealth();
 	return true;
 }
 
@@ -1825,7 +1826,7 @@ void VoodooHDASof::idleFired(OSObject *owner, IOTimerEventSource *)
 /* Caller holds mLock or is the engine's poll timer; never blocks, never takes mLock. */
 void VoodooHDASof::scheduleWatch(const char *why)
 {
-	if (!mWatchTimer || mStopping || !mWatchTimer->getWorkLoop())
+	if (!mWatchTimer || mStopping || mWatchActive || !mWatchTimer->getWorkLoop())
 		return;
 	if (OSCompareAndSwap(0, 1, &mWatchPending)) {
 		SOFLOG("watchdog: %s while capturing, restart scheduled", why);
@@ -1870,6 +1871,7 @@ void VoodooHDASof::watchFired(OSObject *owner, IOTimerEventSource *)
 	}
 	self->mLastWatchNs = ns;
 	self->mWatchRuns++;
+	self->mWatchActive = true;
 	SOFLOG("watchdog: restarting the DMIC stream (%u of %u)", (unsigned)self->mWatchRuns, (unsigned)SOF_MAX_WATCHDOG);
 	bool ok = false;
 	if (!self->mIpcBroken && self->mFwReady && self->mTopology) {
@@ -1891,6 +1893,7 @@ void VoodooHDASof::watchFired(OSObject *owner, IOTimerEventSource *)
 	SOFLOG("watchdog: %s", ok ? "capture running again" : "restart failed, the microphone stays silent");
 	if (!ok)
 		self->setLastError("watchdog: restart failed");
+	self->mWatchActive = false;
 	self->publishHealth();
 	IOLockUnlock(self->mLock);
 }

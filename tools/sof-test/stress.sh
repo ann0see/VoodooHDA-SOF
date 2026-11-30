@@ -27,6 +27,8 @@ restore() { "$CTL" mute "$mute0" >/dev/null 2>&1; [ -z "$nr0" ] || "$CTL" nr "$n
 trap restore EXIT
 trap 'exit 130' INT TERM
 START=$(date '+%Y-%m-%d %H:%M:%S')
+health() { "$CTL" status 2>/dev/null | awk -v k="$1" '$1==k{print $2}'; }
+wd0=$(health WatchdogRestarts); st0=$(health Stalls); to0=$(health IpcTimeouts)
 LOG=$(mktemp -t sof-stress.XXXXXX)
 
 # one recording; the result goes into $LOG as a line, so recordings run in the background count too
@@ -71,12 +73,12 @@ for r in $(seq 1 "$ROUNDS"); do
 done
 restore
 trap - EXIT
-sleep 1
+sleep 4		# the HAL stops a stream a moment after its last client, and the log is written lazily
 
 # ---------------------------------------------------------------- kernel log of the run
 KLOG=$(mktemp -t sof-stress-klog.XXXXXX)
 /usr/bin/log show --start "$START" --predicate 'eventMessage CONTAINS "VoodooHDA SOF"' --style compact > "$KLOG" 2>/dev/null
-bad=$(grep -iE 'error|timeout|broken|recovery|halt|panic|warning|failed|stuck' "$KLOG" | grep -v 'error 0 (' || true)
+bad=$(grep -iE 'error|timeout|broken|recovery|halt|panic|warning|failed|stuck|watchdog|frozen' "$KLOG" | grep -v 'error 0 (' || true)
 started=$(grep -c 'DMIC capture started' "$KLOG" || true)
 stopped=$(grep -c 'DMIC capture stopped' "$KLOG" || true)
 idle=$(grep -c 'DSP idle: D0i3' "$KLOG" || true)
@@ -92,6 +94,9 @@ echo "DMIC start/stop:   $started / $stopped"
 echo "D0i3 idle/awake:   $idle / $awake"
 echo "NR skip-aheads:    $skips"
 echo "kernel log:        $(wc -l < "$KLOG" | tr -d ' ') lines ($KLOG)"
+if [ -n "$wd0" ]; then
+	echo "SofHealth delta:   watchdog +$(( $(health WatchdogRestarts) - wd0 )), stalls +$(( $(health Stalls) - st0 )), IPC timeouts +$(( $(health IpcTimeouts) - to0 ))"
+fi
 problems=0
 [ "$fails" = 0 ] && [ "$short" = 0 ] || problems=1
 [ "$started" = "$stopped" ] || { echo "PROBLEM: DMIC start/stop do not match"; problems=1; }

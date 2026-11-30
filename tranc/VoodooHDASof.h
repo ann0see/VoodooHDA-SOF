@@ -320,6 +320,7 @@ private:
 	/* watchdog: restarts a stalled or broken capture on mIdleLoop, never on the audio workloop */
 	IOTimerEventSource *mWatchTimer;
 	volatile UInt32 mWatchPending;
+	bool mWatchActive;		/* watchFired is running: its own IPC failures must not schedule another run */
 	volatile UInt32 mCaptureGen;
 	uint64_t mLastWatchNs;
 	UInt32 mWatchRuns;
