@@ -15,6 +15,7 @@
 #include <IOKit/audio/IOAudioToggleControl.h>
 
 #include "rnnoise/rnnoise_kern.h"
+#include "rnnoise/rnn_kern.h"
 
 /* device names; SOF_LANG=tr at build time gives the Turkish ones */
 #if SOF_LANG_TR
@@ -73,6 +74,11 @@ bool VoodooHDASofEngine::initWithSof(VoodooHDASof *sof, UInt32 nrMode)
 		return false;
 	}
 	setProperty(SOF_NR_STRENGTH_KEY, mNrStrength, 32);
+	mGate = mGateApplied = 0;
+	mGateGain = 1.0f;
+	mSpeechDb = -99.0f;
+	setProperty(SOF_GATE_KEY, (unsigned long long)0, 32);
+	setProperty(SOF_LEVEL_KEY, (unsigned long long)0, 32);
 	return true;
 }
 
@@ -177,6 +183,22 @@ IOReturn VoodooHDASofEngine::setProperties(OSObject *properties)
 		return mSof->testFault(fault->getCStringNoCopy()) ? kIOReturnSuccess : kIOReturnNotPermitted;
 	if (mNrMode == kSofNrOff)
 		return kIOReturnUnsupported;
+	num = OSDynamicCast(OSNumber, dict->getObject(SOF_GATE_KEY));
+	if (num) {
+		UInt32 g = num->unsigned32BitValue();
+		if (g != 0 && (g < SOF_GATE_MIN || g > SOF_GATE_MAX))
+			return kIOReturnBadArgument;
+		if (g != mGate) {
+			if (g)
+				ENGLOG("near-voice gate on: threshold -%u dBFS", (unsigned)g);
+			else
+				ENGLOG("near-voice gate off");
+		}
+		mGate = g;
+		setProperty(SOF_GATE_KEY, g, 32);
+		if (!dict->getObject(SOF_NR_STRENGTH_KEY))
+			return kIOReturnSuccess;
+	}
 	num = OSDynamicCast(OSNumber, dict->getObject(SOF_NR_STRENGTH_KEY));
 	if (!num)
 		return kIOReturnUnsupported;
@@ -285,6 +307,7 @@ IOReturn VoodooHDASofEngine::performAudioEngineStart()
 		mNrSync = false;
 		mNrBlocks = 0;
 		mLimHits = 0;
+		mGateCut = 0;
 		mNrSkips = mNrBehind = mNrMaxGap = 0;
 		IOLockUnlock(mNrLock);
 	}
@@ -318,9 +341,9 @@ IOReturn VoodooHDASofEngine::performAudioEngineStop()
 		mSof->captureStop();
 	}
 	if (mNrLock)
-		ENGLOG("stopped after %u buffer wraps (%u denoised blocks, %u limiter hits, %u skips, %u re-reads, "
-		       "max gap %u)", (unsigned)mWraps, (unsigned)mNrBlocks, (unsigned)mLimHits, (unsigned)mNrSkips,
-		       (unsigned)mNrBehind, (unsigned)mNrMaxGap);
+		ENGLOG("stopped after %u buffer wraps (%u denoised blocks, %u limiter hits, %u gated, %u skips, "
+		       "%u re-reads, max gap %u)", (unsigned)mWraps, (unsigned)mNrBlocks, (unsigned)mLimHits,
+		       (unsigned)mGateCut, (unsigned)mNrSkips, (unsigned)mNrBehind, (unsigned)mNrMaxGap);
 	else
 		ENGLOG("stopped after %u buffer wraps", (unsigned)mWraps);
 	return kIOReturnSuccess;
@@ -355,8 +378,72 @@ void VoodooHDASofEngine::nrReset()
 	mNrFill = 0;
 	mHpX1 = mHpX2 = mHpY1 = mHpY2 = 0;
 	mLimGain = 1.0f;
+	mGateGain = 1.0f;
+	mGateHold = 0;
 	rnnk_reset();
 	mNrSync = true;
+}
+
+/*
+ * Near-voice gate on one RNNoise output block (mNrBlk), and the speech level meter.
+ * Block RMS at or above the threshold (or within the hold time after it) passes at unity;
+ * below it the block is turned down 1:3 (gain = (rms / thr)^2, at most -30 dB). The gain ramps
+ * across the block; opening is immediate, closing at most -1.4 dB per block. Caller holds mNrLock.
+ */
+void VoodooHDASofEngine::nrGate(float vad)
+{
+	double e = 0;
+	for (UInt32 i = 0; i < RNNK_FRAME; i++)
+		e += (double)mNrBlk[i] * mNrBlk[i];
+	float rms = (float)rnnk_sqrt(e / RNNK_FRAME);
+
+	/* meter: peak of the speech blocks, falling slowly */
+	float lvl = mSpeechDb - SOF_LEVEL_DECAY;
+	if (vad >= SOF_LEVEL_VAD && rms >= 1.0f) {
+		float db = (float)(20.0 * rnnk_log10(rms / 32768.0));
+		if (db > lvl)
+			lvl = db;
+	}
+	mSpeechDb = lvl < -99.0f ? -99.0f : lvl;
+
+	UInt32 want = mGate;
+	if (want != mGateApplied) {
+		float thr = 0;
+		if (want >= SOF_GATE_MIN && want <= SOF_GATE_MAX) {
+			thr = 32768.0f;
+			for (UInt32 d = 0; d < want; d++)
+				thr *= 0.891250938f;		/* -1 dB */
+		}
+		mGateThr = thr;
+		mGateApplied = want;
+		mGateHold = 0;
+	}
+
+	float target = 1.0f;
+	if (mGateThr > 0) {
+		if (rms >= mGateThr) {
+			mGateHold = SOF_GATE_HOLD_BLOCKS;
+		} else if (mGateHold) {
+			mGateHold--;
+		} else {
+			float r = rms / mGateThr;
+			target = r * r;
+			if (target < SOF_GATE_FLOOR)
+				target = SOF_GATE_FLOOR;
+		}
+		if (target < mGateGain * SOF_GATE_FALL)
+			target = mGateGain * SOF_GATE_FALL;
+		if (target < 0.5f)
+			mGateCut++;
+	}
+	if (target == 1.0f && mGateGain == 1.0f)
+		return;
+	float g = mGateGain, step = (target - g) / RNNK_FRAME;
+	for (UInt32 i = 0; i < RNNK_FRAME; i++) {
+		g += step;
+		mNrBlk[i] *= g;
+	}
+	mGateGain = target;
 }
 
 void VoodooHDASofEngine::nrFeed(const SInt16 *ring, UInt32 endFrame)
@@ -378,7 +465,7 @@ void VoodooHDASofEngine::nrFeed(const SInt16 *ring, UInt32 endFrame)
 		mNrIn[mNrFill++] = (float)y;
 		mNrInPos = (mNrInPos + 1) % SOF_RING_FRAMES;
 		if (mNrFill == RNNK_FRAME) {
-			rnnk_process(mNrBlk, mNrIn);
+			nrGate(rnnk_process(mNrBlk, mNrIn));
 			UInt32 o = (mNrBlockStart + RNNK_FRAME) % SOF_RING_FRAMES;
 			for (UInt32 i = 0; i < RNNK_FRAME; i++) {
 				/* peak limiter: instant attack, 100 ms release */
@@ -542,6 +629,17 @@ void VoodooHDASofEngine::pollPosition()
 		}
 	}
 	mLastBytes = bytes;
+
+	/* speech level for SofMicBar's gate setting (NR engine only) */
+	if (mNrLock && ++mLevelPolls >= SOF_LEVEL_PUBLISH_POLLS) {
+		mLevelPolls = 0;
+		float db = mSpeechDb;
+		UInt32 m = db <= -99.0f ? 0 : (UInt32)(-db + 0.5f);
+		if (m != mLevelPublished) {
+			mLevelPublished = m;
+			setProperty(SOF_LEVEL_KEY, m, 32);
+		}
+	}
 }
 
 void VoodooHDASofEngine::posTimerFired(OSObject *owner, IOTimerEventSource *sender)

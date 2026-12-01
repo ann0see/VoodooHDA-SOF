@@ -1,6 +1,8 @@
 // SofMicBar — menu bar slider for the noise reduction strength of "Internal Microphone (Noise Reduction)".
 // Part of the VoodooHDA SOF port. Talks to the VoodooHDASofEngine through its "SofNrStrength"
 // registry property (0..100 %, 50 = -20 dB band gain floor, 100 = no floor).
+// Near-voice gate: "SofNearGate" (0 = off, N = turn down speech under -N dBFS, N 20..70), with the
+// live "SofSpeechLevel" (recent speech peak, -M dBFS) shown next to it so the user can set it.
 // Mute: the CoreAudio input mute of the SOF devices (the kext sends it to the DSP and keeps both
 // microphone devices in sync); macOS Sound settings has no input mute button.
 import AppKit
@@ -10,6 +12,10 @@ import Carbon.HIToolbox
 
 let kKey = "SofNrStrength"
 let kDefaultsKey = "nrStrength"
+let kGateKey = "SofNearGate"
+let kLevelKey = "SofSpeechLevel"
+let kGateDefaultsKey = "nearGate"
+let kGateMin = 20, kGateMax = 70
 let kAgentLabel = "local.voodoohda.sofmicbar"
 
 // UI language: `defaults write local.voodoohda.sofmicbar language tr|en`, otherwise Turkish when it
@@ -32,11 +38,13 @@ func findNrEngine() -> io_service_t? {
     return nil
 }
 
-func readStrength() -> Int? {
+func readNumber(_ key: String) -> Int? {
     guard let s = findNrEngine() else { return nil }
     defer { IOObjectRelease(s) }
-    return (IORegistryEntryCreateCFProperty(s, kKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.intValue
+    return (IORegistryEntryCreateCFProperty(s, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.intValue
 }
+
+func readStrength() -> Int? { readNumber(kKey) }
 
 // CoreAudio devices published by VoodooHDASofEngine (raw + noise-reduced)
 func sofDevices() -> [AudioDeviceID] {
@@ -98,18 +106,34 @@ func setMuteHotKey(_ on: Bool) {
 }
 
 @discardableResult
-func writeStrength(_ pct: Int) -> Bool {
+func writeNumber(_ key: String, _ v: Int) -> Bool {
     guard let s = findNrEngine() else { return false }
     defer { IOObjectRelease(s) }
-    let dict = [kKey: NSNumber(value: UInt32(max(0, min(100, pct))))] as CFDictionary
+    let dict = [key: NSNumber(value: UInt32(v))] as CFDictionary
     return IORegistryEntrySetCFProperties(s, dict) == KERN_SUCCESS
 }
+
+@discardableResult
+func writeStrength(_ pct: Int) -> Bool { writeNumber(kKey, max(0, min(100, pct))) }
+
+// gate: 0 = off, else kGateMin..kGateMax (older kexts answer "unsupported": the slider is disabled)
+@discardableResult
+func writeGate(_ n: Int) -> Bool { writeNumber(kGateKey, n == 0 ? 0 : max(kGateMin, min(kGateMax, n))) }
+
+// slider position 0 = off; 1...51 = threshold -70...-20 dBFS (right = turns down more)
+func gateFromSlider(_ v: Int) -> Int { v <= 0 ? 0 : kGateMax + 1 - min(v, kGateMax - kGateMin + 1) }
+func sliderFromGate(_ n: Int) -> Int { n == 0 ? 0 : kGateMax + 1 - max(kGateMin, min(kGateMax, n)) }
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let menu = NSMenu()
     let slider = NSSlider(value: 50, minValue: 0, maxValue: 100, target: nil, action: nil)
     let valueLabel = NSTextField(labelWithString: "")
+    let gateSlider = NSSlider(value: 0, minValue: 0, maxValue: Double(kGateMax - kGateMin + 1), target: nil, action: nil)
+    let gateLabel = NSTextField(labelWithString: "")
+    let levelLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    var levelTimer: Timer?
+    var lastGateSent = -1
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let loginItem = NSMenuItem(title: L("Açılışta başlat", "Start at login"), action: #selector(toggleLogin), keyEquivalent: "")
     let muteItem = NSMenuItem(title: L("Mikrofonu sessize al", "Mute microphone"), action: #selector(toggleMute), keyEquivalent: "m")
@@ -125,6 +149,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var saved: Int {
         get { UserDefaults.standard.object(forKey: kDefaultsKey) as? Int ?? 50 }
         set { UserDefaults.standard.set(newValue, forKey: kDefaultsKey) }
+    }
+    var savedGate: Int {
+        get { UserDefaults.standard.object(forKey: kGateDefaultsKey) as? Int ?? 0 }
+        set { UserDefaults.standard.set(newValue, forKey: kGateDefaultsKey) }
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -157,6 +185,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
+
+        let gateTitle = NSMenuItem(title: L("Uzaktaki sesleri kıs", "Turn down distant voices"), action: nil, keyEquivalent: "")
+        gateTitle.isEnabled = false
+        menu.addItem(gateTitle)
+        let gview = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 54))
+        gateSlider.frame = NSRect(x: 18, y: 22, width: 224, height: 24)
+        gateSlider.isContinuous = true
+        gateSlider.target = self
+        gateSlider.action = #selector(gateMoved)
+        let glo = NSTextField(labelWithString: L("Kapalı", "Off"))
+        let ghi = NSTextField(labelWithString: L("Güçlü", "Strong"))
+        for l in [glo, ghi, gateLabel] { l.font = NSFont.systemFont(ofSize: 11); l.textColor = .secondaryLabelColor }
+        glo.frame = NSRect(x: 18, y: 4, width: 60, height: 16)
+        ghi.frame = NSRect(x: 192, y: 4, width: 50, height: 16); ghi.alignment = .right
+        gateLabel.frame = NSRect(x: 70, y: 4, width: 120, height: 16); gateLabel.alignment = .center
+        gview.addSubview(gateSlider); gview.addSubview(glo); gview.addSubview(ghi); gview.addSubview(gateLabel)
+        let gateItem = NSMenuItem(); gateItem.view = gview
+        menu.addItem(gateItem)
+        levelLine.isEnabled = false
+        menu.addItem(levelLine)
+        menu.addItem(.separator())
         hotKeyItem.target = self
         menu.addItem(hotKeyItem)
         loginItem.target = self
@@ -169,6 +218,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKeyItem.state = hotKeyOn ? .on : .off
         slider.integerValue = saved
         updateLabel()
+        gateSlider.integerValue = sliderFromGate(savedGate)
+        updateGateLabel()
         pushSaved()
         watchMute()
         // the device list changes when the kext (re)loads: watch the new devices too
@@ -218,6 +269,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func pushSaved() {
         if writeStrength(saved) {
             lastSent = saved
+            if writeGate(savedGate) { lastGateSent = savedGate }
             refreshStatus()
         } else {
             refreshStatus()
@@ -233,6 +285,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         valueLabel.stringValue = p == 0 || p == 100 ? pct(p) : "\(pct(p)) (−\(Int((Double(p) * 0.4).rounded())) dB)"
     }
 
+    func updateGateLabel() {
+        let n = gateFromSlider(gateSlider.integerValue)
+        gateLabel.stringValue = n == 0 ? L("kapalı", "off") : L("eşik", "threshold") + " −\(n) dB"
+    }
+
+    // live speech level while the menu is open: speak normally, then set the threshold below it
+    func refreshLevel() {
+        guard readNumber(kGateKey) != nil, let m = readNumber(kLevelKey) else {
+            levelLine.title = L("Yakın ses kapısı bu sürücüde yok", "No near-voice gate in this driver")
+            gateSlider.isEnabled = false
+            return
+        }
+        gateSlider.isEnabled = true
+        levelLine.title = m == 0 ? L("Sesin: — (gürültü azaltmalı mikrofonla konuş)", "Your voice: — (speak into the noise-reduced mic)")
+                                 : L("Sesin şu an: ", "Speech level now: ") + "−\(m) dB"
+    }
+
     func refreshStatus() {
         if let cur = readStrength() {
             statusLine.title = L("Sürücüde: ", "Driver: ") + pct(cur)
@@ -241,10 +310,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusLine.title = L("Cihaz bulunamadı (-voodoosof açık mı?)", "Device not found (is -voodoosof set?)")
             slider.isEnabled = false
         }
+        refreshLevel()
         loginItem.state = FileManager.default.fileExists(atPath: agentPath) ? .on : .off
     }
 
-    func menuWillOpen(_ m: NSMenu) { refreshStatus(); refreshMute() }
+    func menuWillOpen(_ m: NSMenu) {
+        refreshStatus(); refreshMute()
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.refreshLevel() }
+        RunLoop.main.add(t, forMode: .common)		// menus track in their own run loop mode
+        levelTimer = t
+    }
+
+    func menuDidClose(_ m: NSMenu) { levelTimer?.invalidate(); levelTimer = nil }
+
+    @objc func gateMoved() {
+        let n = gateFromSlider(gateSlider.integerValue)
+        updateGateLabel()
+        if n != lastGateSent, writeGate(n) { lastGateSent = n }
+        savedGate = n
+    }
 
     @objc func sliderMoved() {
         let p = slider.integerValue

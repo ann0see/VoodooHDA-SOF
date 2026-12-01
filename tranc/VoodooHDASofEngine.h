@@ -33,6 +33,23 @@ enum { kSofNrOff = 0, kSofNrLight = 1, kSofNrStrong = 2 };
 #define SOF_NR_LIMIT			29204.0f	/* -1 dBFS in 16-bit scale */
 #define SOF_NR_LIMIT_RELEASE		0.000208312f	/* 100 ms at 48 kHz */
 
+/*
+ * Near-voice gate (downward expander after RNNoise): speech quieter than the threshold (far
+ * away in the room) is turned down, the user's own voice close to the mic passes untouched.
+ * Registry: "SofNearGate" = 0 (off) or N = threshold -N dBFS (block RMS), N in 20..70.
+ * "SofSpeechLevel" = M: the recent speech level is about -M dBFS (0 = no speech yet), for setting it.
+ */
+#define SOF_GATE_KEY			"SofNearGate"
+#define SOF_LEVEL_KEY			"SofSpeechLevel"
+#define SOF_GATE_MIN			20
+#define SOF_GATE_MAX			70
+#define SOF_GATE_HOLD_BLOCKS		25	/* 250 ms open after the last loud block: no chopped word ends */
+#define SOF_GATE_FLOOR			0.0316228f	/* at most -30 dB */
+#define SOF_GATE_FALL			0.85f	/* closing: at most -1.4 dB per 10 ms block */
+#define SOF_LEVEL_VAD			0.6f	/* RNNoise voice probability that counts as speech */
+#define SOF_LEVEL_DECAY			0.05f	/* speech level peak hold falls 5 dB/s */
+#define SOF_LEVEL_PUBLISH_POLLS		50	/* 250 ms */
+
 class VoodooHDASofEngine : public IOAudioEngine
 {
 	OSDeclareDefaultStructors(VoodooHDASofEngine)
@@ -87,7 +104,17 @@ private:
 	UInt32 mLimHits;
 	volatile UInt32 mNrStrength;		/* requested by setProperties */
 	UInt32 mNrStrengthApplied;		/* in RNNoise (set under mNrLock) */
+	volatile UInt32 mGate;			/* requested "SofNearGate" (0 = off) */
+	UInt32 mGateApplied;
+	float mGateThr;				/* threshold block RMS, 16-bit scale; 0 = off */
+	float mGateGain;
+	UInt32 mGateHold;
+	UInt32 mGateCut;			/* blocks turned down by 6 dB or more */
+	volatile float mSpeechDb;		/* recent speech level peak, dBFS */
+	UInt32 mLevelPublished;
+	UInt32 mLevelPolls;
 	void nrReset();
+	void nrGate(float vad);
 	void nrConvert(const void *sampleBuf, float *dst, UInt32 firstSampleFrame, UInt32 numSampleFrames);
 
 	void pollPosition();
