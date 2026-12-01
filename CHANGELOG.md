@@ -2,7 +2,16 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
-## Unreleased
+## 3.6.9-sof4 (2026-12-02), experimental
+
+Tested on the HP ProBook 440 G9: the watchdog brought a frozen capture back in 0.8 s and an IPC failure in 0.2 s, and a stress run of 179 recordings had no failures and no false watchdog restarts. The near-voice gate is new: it was checked on synthetic signals and is off by default. The installer's no-KDK path is covered by the hermetic tests.
+
+### Added
+- **Near-voice gate** on "Internal Microphone (Noise Reduction)": a downward expander after RNNoise. Speech below a threshold (−20…−70 dBFS, block RMS) is turned down 1:3, at most −30 dB, with a 250 ms hold so word endings are not cut; your own voice close to the mic passes unchanged. Off by default. Registry: `SofNearGate` (0 = off, N = −N dBFS) and `SofSpeechLevel` (recent speech peak, −M dBFS).
+- SofMicBar: "Turn down distant voices" slider with the live speech level next to it.
+
+### Fixed
+- `install/install-kext.sh` rolled back every install on Macs without a KDK for their macOS build: `kmutil install --update-all` then stops with "Missing Developer Kit" (exit 71), even though macOS rebuilds the auxiliary collection itself once the kext is allowed. That case now waits for approval (exit 2) like an approval request; `--finish` checks that the collection was rebuilt after the install, and a rollback no longer fails on it. The kmutil log file name is random again.
 
 ### Added (stability)
 - **Watchdog:** if the capture position freezes for 500 ms while recording, or IPC breaks while someone records, the driver restarts the DMIC stream by itself on its own workloop: first only the stream, then a full DSP reboot if needed (at most 5 restarts per boot, 10 s apart). The engines re-anchor their time stamps and the noise reduction starts fresh, so the recording continues instead of staying silent until the app restarts it.

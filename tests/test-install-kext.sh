@@ -17,6 +17,8 @@ mkdir -p "$T/bin" "$T/bin-ditto"
 
 # fake kmutil: KM_MODE = ok | fail (every call) | fail1 (only the first call) | approve (every call)
 #                        | mixed1 (approval text + a real error, first call) | term | kill
+#                        | kdk (no KDK: what kmutil says on most systems without one, every call)
+#                        | kdkerr1 (no KDK + a real error on the first call, then KDK only)
 cat > "$T/bin/kmutil" <<'EOF'
 #!/bin/bash
 n=$(cat "$KM_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$KM_COUNT"
@@ -30,6 +32,13 @@ mixed1)	[ "$n" -gt 1 ] && exit 0
 	echo "Error: the extension org.voodoo.driver.VoodooHDA requires user approval"
 	echo "Error: link failed: undefined symbol _foo"; exit 1 ;;
 term)	[ "$n" -gt 1 ] && exit 0; kill -TERM "$PPID"; sleep 1; exit 0 ;;
+kdk|kdkerr1)
+	echo "Missing Developer Kit: As of macOS 13.0, you will need to install a KDK matching your build 25G342 to rebuild kernel collections."
+	echo "Warning: kmutil install's usage of --update-all is deprecated. Use kmutil create --update-all instead"
+	echo "checking collections..."
+	echo "warning: unable to create release extension manager, expect errors"
+	[ "$KM_MODE" = kdkerr1 ] && [ "$n" = 1 ] && echo "Error: link failed: undefined symbol _foo"
+	exit 71 ;;
 kill)	kill -KILL "$PPID"; exit 0 ;;
 esac
 EOF
@@ -118,6 +127,26 @@ check "  --finish after approval -> done"     is "$rc/$(installed)/$(leftovers)"
 
 reset; run KM_MODE=approve -- "$KEXT"; run -- --recover
 check "approval pending, --recover -> previous back" is "$rc/$(installed)/$(leftovers)" "0/0.0.1test/0"
+
+# no KDK: macOS rebuilds the collection itself after approval
+AUX="$R/Library/KernelCollections/AuxiliaryKernelExtensions.kc"
+reset; run KM_MODE=kdk -- "$KEXT"
+check "no KDK -> exit 2, new kext, lock + .previous kept" is "$rc/$(installed)/$(haslock)/$(hasprev)" "2/$NEW/lock/prev"
+check "  ... explains it and points to --finish" has "no KDK"
+run KM_MODE=kdk -- --finish
+check "  --finish before macOS rebuilt it -> exit 2, kept" is "$rc/$(haslock)/$(hasprev)" "2/lock/prev"
+mkdir -p "$(dirname "$AUX")"; touch "$AUX"; touch -t 203001010000 "$AUX"
+run KM_MODE=kdk -- --finish
+check "  --finish after macOS rebuilt it -> done" is "$rc/$(installed)/$(leftovers)" "0/$NEW/0"
+
+reset; run KM_MODE=kdk -- "$KEXT"; run KM_MODE=kdk -- --recover
+check "no KDK, --recover -> previous back (exit 0)" is "$rc/$(installed)/$(leftovers)" "0/0.0.1test/0"
+
+reset; run KM_MODE=kdkerr1 -- "$KEXT"
+check "no KDK + real error -> rollback, verified (exit 1)" is "$rc/$(installed)/$(leftovers)" "1/0.0.1test/0"
+
+reset; run KM_MODE=kdk -- "$KEXT"; rm -f "$LOCK/installed-at"; run KM_MODE=kdk -- --finish
+check "  --finish without the install mark -> still waiting" is "$rc/$(haslock)" "2/lock"
 
 reset; run KM_MODE=term -- "$KEXT"
 check "SIGTERM during kmutil -> rollback"     is "$rc/$(installed)/$(leftovers)" "1/0.0.1test/0"

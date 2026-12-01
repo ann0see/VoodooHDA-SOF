@@ -2,7 +2,16 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
-## Yayınlanmadı
+## 3.6.9-sof4 (2026-12-02), deneysel
+
+HP ProBook 440 G9'da test edildi: bekçi donan bir kaydı 0,8 sn'de, IPC hatasını 0,2 sn'de geri getirdi; 179 kayıtlık stres testinde hata da yanlış bekçi tetiklemesi de olmadı. Yakın ses kapısı yeni: sentetik sinyallerle denendi ve varsayılan olarak kapalı. Kurulum script'inin KDK'sız yolu sahte ortam testleriyle sınanıyor.
+
+### Eklenenler
+- "Dahili Mikrofon (Gürültü Azaltma)" için **yakın ses kapısı**: RNNoise'tan sonra çalışan bir aşağı yönlü genişletici (downward expander). Eşiğin (−20…−70 dBFS, blok RMS) altındaki konuşma 1:3 oranında, en fazla −30 dB kısılır. 250 ms bekleme süresi kelime sonlarını kesmez. Mikrofona yakın kendi sesiniz olduğu gibi geçer. Varsayılan olarak kapalı. Registry: `SofNearGate` (0 = kapalı, N = −N dBFS) ve `SofSpeechLevel` (son konuşma tepe seviyesi, −M dBFS).
+- SofMicBar: yanında canlı konuşma seviyesi gösteren "Uzaktaki sesleri kıs" kaydırıcısı.
+
+### Düzeltilenler
+- `install/install-kext.sh`, macOS sürümüne uyan bir KDK olmayan Mac'lerde her kurulumu geri alıyordu. Bu durumda `kmutil install --update-all` "Missing Developer Kit" hatasıyla (çıkış 71) duruyor, oysa kext'e izin verilince macOS yardımcı koleksiyonu kendisi yeniden oluşturuyor. Artık bu durum da onay isteği gibi onay bekleme durumuna geçer (çıkış 2). `--finish`, koleksiyonun kurulumdan sonra yeniden oluşturulduğunu kontrol eder. Geri alma da artık bu yüzden başarısız olmuyor. kmutil log dosyasının adı yeniden rastgele.
 
 ### Eklenenler (stabilite)
 - **Bekçi:** kayıt sırasında konum 500 ms donarsa ya da biri kayıt yaparken IPC bozulursa, sürücü DMIC akışını kendi iş kuyruğunda kendiliğinden yeniden başlatır: önce yalnızca akışı, gerekirse bütün DSP'yi (açılış başına en fazla 5 kez, 10 sn arayla). Motorlar zaman damgalarını yeniden ayarlar ve gürültü azaltma sıfırdan başlar; kayıt, uygulama onu yeniden başlatana kadar sessiz kalmak yerine devam eder.

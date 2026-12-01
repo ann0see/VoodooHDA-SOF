@@ -20,7 +20,11 @@
 #                atomic, the pair is not). The journal in the lock directory must be written before
 #                the first rename, otherwise nothing is changed
 #   6. kmutil    rebuild the auxiliary kext collection; on failure (or Ctrl-C after step 5) the old kext
-#                is put back, checked against the backup, and only then the collection is rebuilt
+#                is put back, checked against the backup, and only then the collection is rebuilt.
+#                Without a KDK matching the macOS build, kmutil refuses with "Missing Developer Kit"
+#                (exit 71) on many systems; macOS (kernelmanagerd) then rebuilds the auxiliary collection
+#                itself once the kext is allowed. That counts as "waiting for approval" (exit 2), and
+#                --finish checks that the collection was rebuilt after the install
 #
 # --recover decides from the journal and from what is on disk, and never deletes a kext it cannot
 # account for: when the state is unclear it stops with exit 3 and leaves every file where it is.
@@ -28,7 +32,8 @@
 # Exit codes
 #   0  done (installed + collection rebuilt: reboot to load it; or recovered)
 #   1  failed, nothing changed (or rolled back and verified)
-#   2  installed, macOS asks for approval: Privacy & Security > Allow, then run --finish
+#   2  installed, macOS asks for approval (or kmutil has no KDK and macOS rebuilds the collection
+#      after approval): Privacy & Security > Allow, reboot if asked, then run --finish
 #      (or --recover to go back). The previous kext is kept until then
 #   3  state not verified / unclear: nothing was deleted; the lock stays; see the message
 set -euo pipefail
@@ -75,6 +80,8 @@ LOCK="$LE/.$NAME.install.lock"
 STAGE="$LE/.$NAME.kext.staging.$$"
 JOURNAL="$LOCK/journal"
 BKROOT="$PREFIX/Library/Application Support/$NAME-SOF/backups"
+AUXKC="$PREFIX/Library/KernelCollections/AuxiliaryKernelExtensions.kc"
+MARK="$LOCK/installed-at"	# touched when the install starts waiting; --finish compares the collection to it
 
 lock_owned=0
 phase=start		# start staged swap1 swap2 kmutil pending done | rolledback | broken
@@ -165,7 +172,7 @@ take_over_lock() {
 }
 release_lock() {
 	[ "$lock_owned" = 1 ] || return 0
-	rm -f "$LOCK/pid" "$LOCK/start" "$JOURNAL" "$JOURNAL.tmp"
+	rm -f "$LOCK/pid" "$LOCK/start" "$JOURNAL" "$JOURNAL.tmp" "$MARK"
 	rmdir "$LOCK" 2>/dev/null || warn "could not remove $LOCK"
 	lock_owned=0
 }
@@ -188,13 +195,25 @@ check_bundle() {	# check_bundle <dir> <what>; fails with a message
 # ---------------------------------------------------------------- kmutil
 KMLOG=""
 kmutil_update() {	# exit status of kmutil itself; full output in $KMLOG
-	KMLOG="$(mktemp -t voodoohda-kmutil.XXXXXX)" || { warn "mktemp failed"; return 1; }
+	KMLOG="$(mktemp "${TMPDIR:-/tmp}/voodoohda-kmutil.XXXXXX")" || { warn "mktemp failed"; return 1; }
 	local rc=0
 	kmutil install --update-all > "$KMLOG" 2>&1 || rc=$?
 	tail -n 15 "$KMLOG" || true
 	return $rc
 }
 APPROVAL='requires? (user )?approval|needs? (user )?approval|not (been )?approved|approval (is )?(required|needed|pending)|allow .* in (system settings|security)'
+# kmutil stopped only because no KDK matches the macOS build, and nothing else went wrong
+# ("expect errors" is kmutil's own warning when it cannot create the KDK-based managers)
+KDK='Missing Developer Kit|matching KDK|KDK installed|expect errors|kmutil encountered error \(71\)'
+kdk_only() {
+	grep -q 'Missing Developer Kit' "$1" || return 1
+	local others
+	others=$(grep -Ei 'error|fail' "$1" | grep -Eiv "$KDK" || true)
+	[ -z "$others" ]
+}
+# the auxiliary collection was rebuilt (by macOS) after the install started waiting
+auxkc_rebuilt() { [ -f "$MARK" ] && [ -f "$AUXKC" ] && [ "$AUXKC" -nt "$MARK" ]; }
+
 # an approval request, and nothing else that looks like an error
 needs_approval() {
 	grep -Eiq "$APPROVAL" "$1" || return 1
@@ -234,6 +253,10 @@ rollback() {	# put the previous state back; collection only after the files are 
 	if [ "$ok" = 1 ]; then
 		if kmutil_update >&2; then
 			echo "   kext collection rebuilt with the previous state" >&2; rm -f "$KMLOG"
+		elif kdk_only "$KMLOG"; then
+			echo "   kmutil cannot rebuild collections here (no KDK); the files are back as they were." >&2
+			echo "   If macOS asks to allow the kext again: Privacy & Security > Allow, then reboot." >&2
+			rm -f "$KMLOG"
 		else
 			echo "   kmutil failed while rolling back (log: $KMLOG)" >&2; ok=0
 		fi
@@ -284,6 +307,17 @@ if [ "$MODE" = recover ] || [ "$MODE" = finish ]; then
 			rm -f "$KMLOG"; rm -rf "$PREV"; phase=done; release_lock
 			say "OK: installed. Reboot to load it."; exit 0
 		fi
+		if kdk_only "$KMLOG"; then
+			rm -f "$KMLOG"
+			if auxkc_rebuilt; then
+				rm -rf "$PREV"; phase=done; release_lock
+				say "OK: macOS rebuilt the kext collection after the install. Reboot if you have not yet."
+				exit 0
+			fi
+			echo "The kext collection has not been rebuilt yet (kmutil has no KDK here, macOS does it)." >&2
+			echo "Allow the kext in System Settings > Privacy & Security, reboot if asked, then run --finish again." >&2
+			exit 2		# phase stays pending: lock and .previous are kept
+		fi
 		if needs_approval "$KMLOG"; then
 			echo "macOS still asks for approval (log: $KMLOG). Allow it, then run --finish again." >&2
 			exit 2		# phase stays pending: lock and .previous are kept
@@ -322,13 +356,13 @@ if [ "$MODE" = recover ] || [ "$MODE" = finish ]; then
 		# missing. Nothing to roll back - keep what is installed and say so.
 		v=$(plval "$DST" CFBundleVersion)
 		say "   keeping the installed kext ($v); nothing was rolled back"
-		if kmutil_update; then rm -f "$KMLOG"; phase=done; release_lock; say "OK. Reboot when convenient."; exit 0; fi
+		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase=done; release_lock; say "OK. Reboot when convenient."; exit 0; fi
 		echo "error: kmutil failed (log: $KMLOG); nothing was deleted" >&2; phase=broken; exit 3
 	fi
 	if [ "$J_OK" = 1 ] && [ "$had_previous" = 1 ] && [ -n "$backup" ] && [ -d "$backup/$NAME.kext" ]; then
 		say "   no kext in place: reinstalling the previous one from $backup"
 		ditto "$backup/$NAME.kext" "$DST" && same_tree "$backup/$NAME.kext" "$DST" || { echo "error: restore from backup failed" >&2; phase=broken; exit 3; }
-		if kmutil_update; then rm -f "$KMLOG"; phase=done; release_lock; say "OK: previous kext restored. Reboot when convenient."; exit 0; fi
+		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase=done; release_lock; say "OK: previous kext restored. Reboot when convenient."; exit 0; fi
 		echo "error: kmutil failed (log: $KMLOG)" >&2; phase=broken; exit 3
 	fi
 	if [ "$J_OK" = 1 ] && [ "$had_previous" = 0 ]; then
@@ -446,6 +480,20 @@ if kmutil_update; then
 	exit 0
 fi
 
+if kdk_only "$KMLOG"; then
+	# kmutil cannot rebuild collections without a KDK; kernelmanagerd rebuilds the auxiliary one
+	# after the user allows the kext. Keep .previous and the lock until --finish (or --recover).
+	rm -f "$KMLOG"
+	setphase pending
+	touch "$MARK" 2>/dev/null || warn "could not write $MARK"
+	say
+	say "kmutil cannot rebuild kext collections on this Mac (no KDK for this macOS build); macOS"
+	say "rebuilds the collection itself once the kext is allowed. Now:"
+	say "  1. System Settings > Privacy & Security > Allow (if it asks), then REBOOT"
+	say "  2. sudo bash $0 --finish     (checks that it was rebuilt and cleans up)"
+	say "To go back to the previous kext instead: sudo bash $0 --recover"
+	exit 2
+fi
 echo >&2
 echo "error: kmutil failed. Full output: $KMLOG" >&2
 if needs_approval "$KMLOG"; then
