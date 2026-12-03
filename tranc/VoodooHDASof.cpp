@@ -1862,10 +1862,22 @@ void VoodooHDASof::watchFired(OSObject *owner, IOTimerEventSource *)
 	}
 	clock_get_uptime(&now);
 	absolutetime_to_nanoseconds(now, &ns);
-	if (self->mWatchRuns >= SOF_MAX_WATCHDOG ||
-	    (self->mLastWatchNs && ns - self->mLastWatchNs < (uint64_t)SOF_WATCH_MIN_GAP_MS * 1000000ULL)) {
-		if (self->mWatchRuns >= SOF_MAX_WATCHDOG)
-			self->setLastError("watchdog limit reached (%u restarts)", (unsigned)self->mWatchRuns);
+	if (self->mWatchRuns >= SOF_MAX_WATCHDOG) {
+		self->setLastError("watchdog limit reached (%u restarts)", (unsigned)self->mWatchRuns);
+		self->publishHealth();
+		IOLockUnlock(self->mLock);
+		return;
+	}
+	if (self->mLastWatchNs && ns - self->mLastWatchNs < (uint64_t)SOF_WATCH_MIN_GAP_MS * 1000000ULL) {
+		/*
+		 * Cooldown: the request is postponed, not dropped. The engine reports a frozen position
+		 * only once per capture generation, so a dropped request would leave the mic silent.
+		 * Still bounded: the run count above stops it.
+		 */
+		UInt32 wait = (UInt32)(((uint64_t)SOF_WATCH_MIN_GAP_MS * 1000000ULL - (ns - self->mLastWatchNs)) / 1000000ULL) + 1;
+		self->mWatchPending = 1;
+		SOFLOG("watchdog: in cooldown, restart postponed by %u ms", (unsigned)wait);
+		self->mWatchTimer->setTimeoutMS(wait);
 		IOLockUnlock(self->mLock);
 		return;
 	}
