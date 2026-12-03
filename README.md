@@ -30,9 +30,27 @@ On Alder Lake and other recent Intel laptops, the internal microphones are not o
 
 ## Requirements
 
-- An Intel HDA controller with the cAVS DSP enabled and a validated profile in `sof/profiles.json` (currently only PCI `8086:51C8`, HP ProBook 440 G9). Without a matching profile SOF stays off and VoodooHDA works as usual. A profile with status `candidate` (data collected, not yet tested on that machine) is only used with the extra boot-arg `-voodoosofcandidate`.
+- An Intel HDA controller with the cAVS DSP enabled and a matching profile in `sof/profiles.json` (see [Supported hardware](#supported-hardware)). Without one SOF stays off and VoodooHDA works as usual; `ioreg -l -w0 | grep SofMatch` says why.
 - A firmware/BIOS that leaves the DSP visible. If Linux uses `snd_sof_pci_intel_tgl` for audio on your machine, the DSP is visible.
 - To build: Xcode Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
+
+## Supported hardware
+
+Generated from `sof/profiles.json` (`python3 -I sof/profile_tool.py matrix sof/profiles.json tranc/VoodooHDASof.h`):
+
+| Device | PCI / subsystem | Status | Firmware (ABI) | macOS | capture | noise reduction | mute volume | two inputs | long capture | d0i3 | sleep wake | noise gate |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Other Alder Lake-P laptops (2-ch DMIC) | 8086:51c8 | candidate | 2.2.0 (3:22:1) | - | - | - | - | - | - | - | - | - |
+| HP ProBook 440 G9 | 8086:51c8 subsystem 103c:8977 | reference-tested | 2.2.0 (3:22:1) | 26.7.3 | yes | yes | yes | yes | yes | yes | no | experimental |
+| - | 8086:7e28 | unsupported | - | - | - | - | - | - | - | - | - | - |
+| - | 8086:7f50 | unsupported | - | - | - | - | - | - | - | - | - | - |
+| - | 8086:a828 | unsupported | - | - | - | - | - | - | - | - | - | - |
+
+- **reference-tested:** tested on that machine with the features marked `yes`.
+- **candidate:** same platform and data as a tested machine, not tested on yours. Used only with the boot-arg `-voodoosofcandidate`. Other Alder Lake-P laptops (`51C8` with another subsystem ID) are in this group; before this release they got SOF without it. If it works for you, please open a "Support for another laptop" issue so your laptop can get its own profile.
+- **unsupported:** refused on purpose; the boot log says why.
+
+How profiles are matched and added: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Which Intel generations
 
@@ -92,6 +110,7 @@ To roll back, remove `-voodoosof`. VoodooHDA then behaves like stock again.
 | boot-arg | Effect |
 |---|---|
 | `-voodoosof` | enable the SOF/DMIC support (required) |
+| `-voodoosofcandidate` | also use a `candidate` profile (not yet tested on that machine) |
 | `voodoosofnr=0\|1\|2` | noise-reduced second device: off / on, 50 % (default) / on, 100 % |
 | `voodoosofpm=0` | keep the DSP fully on while idle (no D0i3) |
 | `-voodoosofdbg` | verbose logging (register dumps, every IPC) |

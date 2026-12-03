@@ -10,6 +10,40 @@
 - `sof/profile_tool.py` kataloğu derleme sırasında kontrol eder ve tabloları üretir. Kontrol ettikleri: referanslar, IPC3 komut kelimeleri ve boyutları, işlem yapıları, teardown'ın init'e uyumu, aynı firmware/topoloji içeriğinin tekrarı, belirsiz PCI eşleşmeleri ve SHA-256. IPC4 ile desteklenmeyen kayıt biçimlerini reddeder. Her firmware dosyası bir kez gömülür. `build-info` kataloğu, profilleri, firmware'leri ve topolojileri listeler. `tests/test-profile-tool.sh` (46 test) referans profili bir golden dosyaya sabitler ve eski numaralarla bağımsız olarak karşılaştırır.
 - Kayıt biçiminin tek kaynağı var (`SOF_DMIC_*`). Frame boyutu bundan türetilir ve derleme sırasında kontrol edilir.
 
+### Değişenler (plan v2 PR-09/10, bölüm 15-23)
+- **Katalog şeması 2:** Yeni alanlar:
+  - platformlar: backend, aday PCI kimlikleri, ring/period dahil kayıt modları, izinli quirk'ler
+  - firmware'in sürüm ve ABI'si (dosyanın manifestiyle karşılaştırılır)
+  - isteğe bağlı subsystem ve revizyon içeren eşleşme kuralları
+  - her profil için NHLT imzası ve test edilen özellikler
+  - `unsupported` listesi (Meteor/Arrow/Lunar Lake; nedeni açılış log'unda yazar)
+
+  Kaynak kimlikleri de kontrol ediliyor: her connect, kontrol, trigger ve free init'in oluşturduğu bir şeyi göstermeli, teardown da hepsini tam bir kez serbest bırakmalı.
+- **Davranış değişikliği:** HP ProBook 440 G9 profili artık subsystem'iyle (`103c:8977`) eşleşiyor. Diğer Alder Lake-P laptoplar (`51C8`) aynı veriyi `candidate` profil olarak alıyor. Bu profil yalnızca `-voodoosofcandidate` ile kullanılıyor.
+- Sürücü:
+  - FW_READY'de firmware ABI'sini kontrol ediyor.
+  - Yarım oluşturulmuş bir topolojiyi yalnızca oluşturulduğu kadar serbest bırakıyor.
+  - `SofMatch` yayınlıyor: SOF'un neden kullanıldığı ya da kullanılmadığı, SOF kapalı kalsa bile.
+  - `SofHealth`'e yeni alanlar ekledi: Backend, FirmwareABI, CaptureFormat, MatchState, SchemaVersion, RecoveryAttempts.
+- Yaşam döngüsünün sırası ve geri alma adımları `tranc/VoodooHDASofLogic.h` dosyasında: topoloji init/teardown, kayıt başlatma/durdurma, bekçi kararları, kural eşleştirme. Bunu hem sürücü hem de `tests/test-sof-logic.sh` (30 mock test) kullanıyor.
+- `nhlt_parse.py` yeniden yazıldı:
+  - sınır kontrollü, sürümlü JSON çıktısı
+  - normalleştirilmiş DMIC imzası ve `--diff`
+  - yeni tabloları artık her uç noktada bir bayt kayarak okumuyor
+  - `tests/test-nhlt.sh` (20 test)
+- `profile_tool.py`:
+  - `compare`: başka bir laptoptan gelen kaydı katalogla karşılaştırır, sonuç her zaman `CANDIDATE_NOT_VALIDATED` olur
+  - `matrix`: README'deki destek tablosunu üretir
+  - `manifest`
+  - `SOF_PROFILES=... ./build-kext.sh` yalnızca o profilleri içeren bir kext derler
+  - kext kendi manifestini Info.plist'te taşır (`VoodooSofCatalog`); CI bunu katalogla karşılaştırır
+  - 72 katalog testi
+- Belgeler:
+  - [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md): tasarım, eşleştirme, durumlar, değişmezler, ADR'ler
+  - desteklenen donanım tablosu
+  - "başka laptop" issue şablonu tam olarak eşleştirme için gereken verileri istiyor
+  - pull request şablonu
+
 ### Düzeltilenler
 - Bekçi: donan bir kayıt 10 sn'lik bekleme süresi içinde bildirilirse istek düşüyordu. Motor donmayı her kayıt döneminde yalnızca bir kez bildirdiği için mikrofon sessiz kalabiliyordu. Yeniden başlatma artık bekleme süresinin sonuna erteleniyor (açılış başına yine en fazla 5 kez).
 - `tools/sof-test/stress.sh`, kontrol edemediği durumlarda OK diyebiliyordu. Artık şunlar da sorun sayılıyor: okunamayan kernel log'u, başarısız `sofctl` çağrıları, okunamayan SofHealth sayaçları, kaybolan sonuçlar ve artan watchdog/stall/IPC-timeout sayaçları.

@@ -6,11 +6,13 @@
 
 | Katalog bölümü | Ne söyler |
 |---|---|
-| `firmware` | her imzalı dosya için bir kayıt: dosya, IPC protokolü, doğrulandığı platformlar |
+| `platforms` | sürücünün backend'i olan bir DSP ailesi (`ipc3-cavs`): aday PCI kimlikleri, kayıt modları, izinli quirk'ler |
+| `firmware` | her imzalı dosya için bir kayıt: dosya, IPC protokolü, sürüm ve ABI (dosyayla karşılaştırılır), doğrulandığı platformlar |
 | `topologies` | bir IPC3 mesaj listesi (`ipc-replay.json`), isimli işlemlere bölünmüş: `init`, `pcm_params`, `trigger_start`, `trigger_stop`, `pcm_free`, `teardown`; ayrıca `switch`/`volume` kontrolleri |
-| `profiles` | doğrulanmış bir cihaz: PCI eşleşmesi, platform, firmware, topoloji, kayıt biçimi, durum (`reference-tested` ya da `candidate`) |
+| `profiles` | bir cihaz: eşleşme kuralları (PCI kimliği, isteğe bağlı subsystem ve revizyon), platform, firmware, topoloji, kayıt biçimi, NHLT imzası, quirk'ler, durum (`reference-tested` ya da `candidate`) ve test edilen özellikler |
+| `unsupported` | bilerek reddedilen PCI kimlikleri (Meteor Lake ve sonrası) ve sürücünün log'a yazdığı neden |
 
-`profile_tool.py check` şunları reddeder: bilinmeyen anahtarlar, eksik referanslar, IPC4, bilinmeyen platform, 48 kHz/2 kanal/16 bit dışındaki kayıt biçimleri, yanlış IPC3 komut kelimeleri veya boyutları, sırası bozuk ya da arada boşluk bırakan işlemler, init'in oluşturduğunu serbest bırakmayan teardown, aynı firmware ya da topoloji içeriğinin iki kez yer alması ve iki farklı profile götüren PCI kimliği. Sürücü açılışta tek bir profil seçer, uygun profil yoksa SOF kapalı kalır. Seçtiği profili sonradan değiştirmez. `tests/test-profile-tool.sh` bu kuralları sınar ve referans profili `tests/golden/hp-probook-440-g9.txt` dosyasına sabitler.
+`profile_tool.py check` şunları reddeder: bilinmeyen anahtarlar, eksik referanslar, IPC4, sürücüde olmayan bir backend, sürücünün derlendiği dışındaki kayıt biçimleri, sürümü ya da ABI'si katalogdan farklı firmware, yanlış IPC3 komut kelimeleri veya boyutları, sırası bozuk ya da boşluk bırakan işlemler, hiçbir şeyin oluşturmadığı kaynak kimlikleri (connect, kontrol, trigger, free), init'in oluşturduğu her şeyi tam bir kez serbest bırakmayan teardown, aynı firmware ya da topoloji içeriğinin iki kez yer alması ve iki farklı profil seçen kurallar. Sürücü açılışta eşleşen en özgül profili seçer (eşleşen yoksa SOF kapalı kalır) ve sonradan değiştirmez. `tests/test-profile-tool.sh` bu kuralları sınar ve referans profili `tests/golden/hp-probook-440-g9.txt` dosyasına sabitler. Tasarım [../ARCHITECTURE.tr.md](../ARCHITECTURE.tr.md) içinde.
 
 | Dosya | Nedir | Kaynak / lisans |
 |---|---|---|
@@ -27,7 +29,10 @@ Tekrar oynatılan veriler, Linux'un **bu** makine için çıkardığı DMIC ayar
 1. Laptopta Linux açın ve dahili mikrofonun orada SOF ile çalıştığından emin olun.
 2. `sudo bash linux-capture/sof-trace.sh setup` çalıştırın, yeniden başlatın, sonra `sudo bash linux-capture/sof-trace.sh collect` çalıştırın. Denetleyiciniz veya DMIC aygıtınız farklıysa `--pci` (`lspci -D`) ve `--dmic` (`arecord -l`) verin; `--help` bütün seçenekleri listeler. Çıktı klasöründe bir `MANIFEST.txt` vardır; yalnızca `COMPLETE` (çıkış kodu 0) diyorsa kullanın. `PARTIAL` (çıkış kodu 2) neyin eksik olduğunu listeler. `collect` değiştirdiği hata ayıklama ayarlarını geri koyar ve kernel log'unu silmez; `cleanup` modprobe seçeneğini yeniden kaldırır. Klasörde kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur; paylaşmadan önce gözden geçirin.
 3. `python3 -I linux-capture/sof_ipc_extract.py ~/sof-ref/trace-*/dmesg-trace.txt ipc-replay.json` çalıştırın.
-4. Var olan topolojilerle karşılaştırın. Mesajlar aynıysa yeni cihaza yalnızca var olan topolojiyi ve firmware'i gösteren bir profil yeter. Farklıysa kendi dosyası ve işlemleriyle (`ops`, `controls`) yeni bir topoloji kaydı ekleyin. Yapı aynı kaldığı sürece sürücü kodunda değişiklik gerekmez.
+4. Katalogla karşılaştırın: `python3 -I profile_tool.py compare profiles.json ../tranc/VoodooHDASof.h ipc-replay-yeni.json --nhlt-signature $(python3 -I linux-capture/nhlt_parse.py ~/sof-ref/trace-*/firmware/NHLT.aml --signature)`.
+   - Sonuç `MATCHES_TOPOLOGY` ise yeni cihaza, var olan topolojiyi ve firmware'i gösteren bir profil (subsystem kuralıyla) yeter.
+   - Yapı aynı ama mesajlar farklıysa kendi dosyası ve işlemleriyle (`ops`, `controls`) yeni bir topoloji kaydı ekleyin. Sürücü kodu değişmez.
+   - Sonuç her zaman `CANDIDATE_NOT_VALIDATED` olur. Bunu yalnızca o makinede yapılan test değiştirir.
 5. Profili `"status": "candidate"` ile ekleyin. `SHA256SUMS` dosyasını güncelleyin (`shasum -a 256 firmware/sof-adl.ri firmware/LICENCE.Intel ipc-replay.json profiles.json > SHA256SUMS`, yeni dosyalar da eklenerek), ardından `python3 -I profile_tool.py check profiles.json ../tranc/VoodooHDASof.h` çalıştırın. Profil ancak gerçek makinede test edildikten sonra `reference-tested` olur.
 
 Diğer platformlar (Tiger Lake `sof-tgl.ri`, Raptor Lake) kendi firmware kaydına ve sürücünün uyguladığı bir platforma ihtiyaç duyar. `profile_tool.py` bilmediği platformları reddeder. Bunlar test edilmedi. Meteor Lake ve sonrası (ACE, IPC4) ayrı bir backend ister ve reddedilir.

@@ -1,45 +1,61 @@
 name: Support for another laptop / Başka bir laptop için destek
-description: Share a Linux capture so the DMIC setup of your laptop can be added / Laptopunuzun DMIC ayarının eklenebilmesi için Linux kaydı paylaşın
+description: Share the data needed to match your laptop to a profile / Laptopunuzu bir profille eşleştirmek için gereken verileri paylaşın
 labels: [new hardware]
 body:
   - type: markdown
     attributes:
       value: |
-        See [sof/README.md](../blob/main/sof/README.md) ([Türkçe](../blob/main/sof/README.tr.md)). On Linux, with the internal mic working:
+        A new laptop becomes a **profile** in `sof/profiles.json` (see [sof/README.md](../blob/main/sof/README.md), [Türkçe](../blob/main/sof/README.tr.md)). It starts as `candidate`, and becomes `reference-tested` only after it was tested on that laptop. Meteor Lake and newer (ACE, IPC4) are not supported.
+        Yeni bir laptop `sof/profiles.json` içinde bir **profil** olur. Önce `candidate` olarak girer, o laptopta test edildikten sonra `reference-tested` olur. Meteor Lake ve sonrası (ACE, IPC4) desteklenmiyor.
+
+        On Linux, with the internal mic working / Linux'ta, dahili mikrofon çalışırken:
         `sudo bash sof/linux-capture/sof-trace.sh setup` → reboot / yeniden başlat → `sudo bash sof/linux-capture/sof-trace.sh collect`
+
+        **Do not share** serial numbers or other personal identifiers. The capture folder contains your kernel log, ACPI tables and a short mic recording; look through it before you attach it.
+        Seri numarası ve benzeri kişisel bilgileri **paylaşmayın**. Kayıt klasöründe kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı var; eklemeden önce gözden geçirin.
   - type: input
     id: laptop
     attributes:
-      label: Laptop model / Laptop modeli
-    validations:
-      required: true
-  - type: input
-    id: cpu
-    attributes:
-      label: CPU / İşlemci
+      label: Manufacturer and model / Üretici ve model
+      description: Only a label for people; matching never uses it / Sadece okunabilir bir etiket; eşleştirme bunu kullanmaz
     validations:
       required: true
   - type: textarea
-    id: lspci
+    id: pci
     attributes:
-      label: "`lspci -nn | grep -i audio`"
+      label: "PCI vendor/device, subsystem and revision / PCI kimliği, subsystem ve revizyon"
+      description: "`lspci -nnv -s $(lspci -D | awk '/Audio/{print $1; exit}') | head -3` and `cat /sys/bus/pci/devices/0000:00:1f.3/revision`"
       render: text
     validations:
       required: true
   - type: textarea
     id: sofinfo
     attributes:
-      label: SOF firmware and topology / SOF firmware ve topolojisi
-      description: "`sudo dmesg | grep -iE 'Firmware file|Topology file|Firmware info'`"
+      label: Kernel, SOF firmware (version, ABI) and topology / Kernel, SOF firmware (sürüm, ABI) ve topoloji
+      description: "`uname -r; sudo dmesg | grep -iE 'Firmware file|Firmware info|Firmware: ABI|Topology file|topology ABI'`"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: nhlt
+    attributes:
+      label: NHLT DMIC endpoints / NHLT DMIC uç noktaları
+      description: "`python3 -I sof/linux-capture/nhlt_parse.py ~/sof-ref/trace-*/firmware/NHLT.aml` (the summary and the signature line / özet ve imza satırı)"
       render: text
     validations:
       required: true
   - type: textarea
     id: capture
     attributes:
-      label: Capture files / Kayıt dosyaları
+      label: Capture folder / Kayıt klasörü
       description: |
-        Zip and attach the `~/sof-ref/trace-*` folder (dmesg-trace.txt, firmware/NHLT.aml, ...).
-        `~/sof-ref/trace-*` klasörünü zipleyip ekleyin (dmesg-trace.txt, firmware/NHLT.aml, ...).
+        Zip and attach the `~/sof-ref/trace-*` folder. Use it only if its MANIFEST.txt says COMPLETE.
+        `~/sof-ref/trace-*` klasörünü zipleyip ekleyin. Yalnızca MANIFEST.txt COMPLETE diyorsa kullanın.
     validations:
       required: true
+  - type: checkboxes
+    id: test
+    attributes:
+      label: Testing / Test
+      options:
+        - label: I can test a candidate build with `-voodoosofcandidate` on macOS and send the boot log / Aday derlemeyi macOS'ta `-voodoosofcandidate` ile deneyip açılış log'unu gönderebilirim

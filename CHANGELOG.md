@@ -10,6 +10,15 @@
 - `sof/profile_tool.py` checks the catalog at build time (references, IPC3 command words and sizes, operation shapes, teardown vs. init, duplicate firmware/topology content, ambiguous PCI matches, IPC4 and unsupported capture formats refused, SHA-256) and generates the tables; each firmware blob is embedded once. `build-info` lists the catalog, profiles, firmware and topologies. `tests/test-profile-tool.sh` (46 tests) pins the reference profile to a golden file and checks it independently against the old indices.
 - The capture format has one source (`SOF_DMIC_*`, frame size derived and checked at compile time).
 
+### Changed (plan v2 PR-09/10, sections 15-23)
+- **Catalog schema 2:** platforms (backend, candidate PCI IDs, capture modes incl. ring/period, allowed quirks), firmware version and ABI checked against the blob's manifest, match rules with optional subsystem and revision, an NHLT signature per profile, tested features, and an `unsupported` list (Meteor/Arrow/Lunar Lake: the boot log says why). Resource IDs are checked: every connect, control, trigger and free must name something init created, and teardown must free all of it once.
+- **Behaviour change:** the HP ProBook 440 G9 profile now matches its subsystem (`103c:8977`). Other Alder Lake-P laptops (`51C8`) get the same data as a `candidate` profile, used only with `-voodoosofcandidate`.
+- The driver checks the firmware ABI at FW_READY, frees a partly created topology only as far as it was created, and publishes `SofMatch` (why SOF is used or not, also when it stays off) and more `SofHealth` fields (Backend, FirmwareABI, CaptureFormat, MatchState, SchemaVersion, RecoveryAttempts).
+- The lifecycle order and undo steps (topology init/teardown, capture start/stop, watchdog decisions, rule matching) are in `tranc/VoodooHDASofLogic.h`, used by the driver and by `tests/test-sof-logic.sh` (30 mock tests).
+- `nhlt_parse.py` rewritten: bounds-checked, versioned JSON, a normalized DMIC signature and `--diff`; it no longer misreads newer tables by one byte per endpoint. `tests/test-nhlt.sh` (20 tests).
+- `profile_tool.py`: `compare` (a capture from another laptop against the catalog, always `CANDIDATE_NOT_VALIDATED`), `matrix` (support table in the README), `manifest`; `SOF_PROFILES=... ./build-kext.sh` builds a kext with only those profiles; the kext carries its manifest in Info.plist (`VoodooSofCatalog`), CI compares it with the catalog. 72 catalog tests.
+- Docs: [ARCHITECTURE.md](ARCHITECTURE.md) (design, matching, states, invariants, ADRs), supported-hardware table, the "another laptop" issue template asks for exactly the matching data, a pull request template.
+
 ### Fixed
 - Watchdog: a frozen capture reported during the 10 s cooldown was dropped, and since an engine reports a freeze once per capture generation, the mic could stay silent. The restart is now postponed to the end of the cooldown (still at most 5 per boot).
 - `tools/sof-test/stress.sh` could report OK when it could not check: an unreadable kernel log, failing `sofctl` calls, unreadable SofHealth counters or lost results now count as problems, and rising watchdog/stall/IPC-timeout counters too.

@@ -30,9 +30,27 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 
 ## Gereksinimler
 
-- cAVS DSP'si açık bir Intel HDA denetleyicisi ve `sof/profiles.json` içinde doğrulanmış bir profil. Şu an yalnızca PCI `8086:51C8` (HP ProBook 440 G9) var. Eşleşen profil yoksa SOF kapalı kalır, VoodooHDA her zamanki gibi çalışır. Durumu `candidate` olan bir profil (verisi toplanmış ama o makinede henüz test edilmemiş) yalnızca ek `-voodoosofcandidate` boot-arg'ı ile kullanılır.
+- cAVS DSP'si açık bir Intel HDA denetleyicisi ve `sof/profiles.json` içinde eşleşen bir profil (bkz. [Desteklenen donanım](#desteklenen-donanım)). Eşleşen profil yoksa SOF kapalı kalır ve VoodooHDA her zamanki gibi çalışır. Nedenini `ioreg -l -w0 | grep SofMatch` gösterir.
 - DSP'yi görünür bırakan bir firmware/BIOS. Makinenizde Linux ses için `snd_sof_pci_intel_tgl` kullanıyorsa DSP görünür demektir.
 - Derlemek için Xcode Command Line Tools (`xcode-select --install`). Xcode'un kendisi gerekmez.
+
+## Desteklenen donanım
+
+`sof/profiles.json` dosyasından üretilmiştir (`python3 -I sof/profile_tool.py matrix sof/profiles.json tranc/VoodooHDASof.h`):
+
+| Device | PCI / subsystem | Status | Firmware (ABI) | macOS | capture | noise reduction | mute volume | two inputs | long capture | d0i3 | sleep wake | noise gate |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Other Alder Lake-P laptops (2-ch DMIC) | 8086:51c8 | candidate | 2.2.0 (3:22:1) | - | - | - | - | - | - | - | - | - |
+| HP ProBook 440 G9 | 8086:51c8 subsystem 103c:8977 | reference-tested | 2.2.0 (3:22:1) | 26.7.3 | yes | yes | yes | yes | yes | yes | no | experimental |
+| - | 8086:7e28 | unsupported | - | - | - | - | - | - | - | - | - | - |
+| - | 8086:7f50 | unsupported | - | - | - | - | - | - | - | - | - | - |
+| - | 8086:a828 | unsupported | - | - | - | - | - | - | - | - | - | - |
+
+- **reference-tested:** o makinede, `yes` ile işaretli özelliklerle test edildi.
+- **candidate:** test edilmiş bir makineyle aynı platform ve veri, ama sizin makinenizde test edilmedi. Yalnızca `-voodoosofcandidate` boot-arg'ı ile kullanılır. Diğer Alder Lake-P laptoplar (başka subsystem kimliğiyle `51C8`) bu grupta. Bu sürümden önce SOF bu boot-arg olmadan da açılıyordu. Sizde çalışırsa laptopunuzun kendi profilini alabilmesi için lütfen bir "Support for another laptop" issue'su açın.
+- **unsupported:** bilerek reddedilir. Nedenini açılış log'u yazar.
+
+Profillerin nasıl eşleştirildiği ve eklendiği: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
 ## Hangi Intel nesilleri
 
@@ -92,6 +110,7 @@ Geri almak için `-voodoosof` parametresini silin. VoodooHDA o zaman yeniden nor
 | boot-arg | Etkisi |
 |---|---|
 | `-voodoosof` | SOF/DMIC desteğini açar (zorunlu) |
+| `-voodoosofcandidate` | `candidate` profili de kullanır (o makinede henüz test edilmemiş) |
 | `voodoosofnr=0\|1\|2` | gürültü azaltmalı ikinci cihaz: kapalı / açık, %50 (varsayılan) / açık, %100 |
 | `voodoosofpm=0` | DSP'yi boştayken tamamen açık tutar (D0i3 yok) |
 | `-voodoosofdbg` | ayrıntılı log (register dökümleri, her IPC) |

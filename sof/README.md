@@ -6,11 +6,13 @@
 
 | Catalog part | What it says |
 |---|---|
-| `firmware` | one entry per signed blob: file, IPC protocol, platforms it was validated on |
+| `platforms` | a DSP family the driver has a backend for (`ipc3-cavs`): candidate PCI IDs, capture modes, allowed quirks |
+| `firmware` | one entry per signed blob: file, IPC protocol, version and ABI (checked against the blob), platforms it was validated on |
 | `topologies` | one IPC3 message list (`ipc-replay.json`) cut into named operations: `init`, `pcm_params`, `trigger_start`, `trigger_stop`, `pcm_free`, `teardown`, plus the `switch`/`volume` controls |
-| `profiles` | a validated device: PCI match, platform, firmware, topology, capture format, status (`reference-tested` or `candidate`) |
+| `profiles` | a device: match rules (PCI ID, optionally subsystem and revision), platform, firmware, topology, capture format, NHLT signature, quirks, status (`reference-tested` or `candidate`) and the tested features |
+| `unsupported` | PCI IDs refused on purpose (Meteor Lake and newer), with the reason the driver logs |
 
-`profile_tool.py check` refuses, among others: unknown keys, missing references, IPC4, an unknown platform, any capture format other than 48 kHz/2 ch/16 bit, wrong IPC3 command words or sizes, operations that are out of order or leave gaps, a teardown that does not free what init creates, the same firmware or topology content twice, and a PCI ID that leads to two different profiles. The driver picks one profile at start (or none: then SOF stays off) and never switches. `tests/test-profile-tool.sh` covers these rules and pins the reference profile to `tests/golden/hp-probook-440-g9.txt`.
+`profile_tool.py check` refuses, among others: unknown keys, missing references, IPC4, a backend the driver does not have, any capture format other than the one the driver is built for, firmware whose version or ABI differs from the catalog, wrong IPC3 command words or sizes, operations out of order or with gaps, resource IDs that nothing created (connects, controls, triggers, frees), a teardown that does not free everything init creates exactly once, the same firmware or topology content twice, and rules that select two different profiles. The driver picks the most specific matching profile at start (or none: then SOF stays off) and never switches. `tests/test-profile-tool.sh` covers these rules and pins the reference profile to `tests/golden/hp-probook-440-g9.txt`. The design is in [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
 | File | What it is | Source / licence |
 |---|---|---|
@@ -27,7 +29,7 @@ The replay contains the DMIC configuration (PDM clocks, number of microphones, â
 1. Boot Linux on the laptop and make sure the internal mic works there with SOF.
 2. Run `sudo bash linux-capture/sof-trace.sh setup`, reboot, then run `sudo bash linux-capture/sof-trace.sh collect`. If your controller or DMIC device differ, pass `--pci` (`lspci -D`) and `--dmic` (`arecord -l`); `--help` lists all options. The output folder has a `MANIFEST.txt`; use it only if it says `COMPLETE` (exit code 0). `PARTIAL` (exit code 2) lists what is missing. `collect` puts the debug settings it changes back and does not clear the kernel log; `cleanup` removes the modprobe option again. The folder contains your kernel log, ACPI tables and a short mic recording, so look through it before you share it.
 3. Run `python3 -I linux-capture/sof_ipc_extract.py ~/sof-ref/trace-*/dmesg-trace.txt ipc-replay.json`.
-4. Compare it with the existing topologies. If the messages are the same, the new device only needs a profile that points to the existing topology and firmware. If they differ, add a topology entry with its own file and operations (`ops`, `controls`); no driver code changes as long as the shape is the same.
+4. Compare it with the catalog: `python3 -I profile_tool.py compare profiles.json ../tranc/VoodooHDASof.h ipc-replay-new.json --nhlt-signature $(python3 -I linux-capture/nhlt_parse.py ~/sof-ref/trace-*/firmware/NHLT.aml --signature)`. If it says `MATCHES_TOPOLOGY`, the new device only needs a profile (with a subsystem rule) that points to the existing topology and firmware. If the shape is the same but messages differ, add a topology entry with its own file and operations (`ops`, `controls`); no driver code changes. The result is always `CANDIDATE_NOT_VALIDATED`: only a test on the machine changes that.
 5. Add the profile with `"status": "candidate"`, update `SHA256SUMS` (`shasum -a 256 firmware/sof-adl.ri firmware/LICENCE.Intel ipc-replay.json profiles.json > SHA256SUMS`, plus any new file) and run `python3 -I profile_tool.py check profiles.json ../tranc/VoodooHDASof.h`. Only a test on the real machine makes it `reference-tested`.
 
 Other platforms (Tiger Lake `sof-tgl.ri`, Raptor Lake) need their own firmware entry and a platform the driver implements; `profile_tool.py` refuses platforms it does not know. They are untested. Meteor Lake and newer (ACE, IPC4) need a separate backend and are refused.

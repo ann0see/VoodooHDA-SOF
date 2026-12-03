@@ -55,6 +55,8 @@ Pull request'ler memnuniyetle karşılanır. Lütfen küçük ve tek konulu tutu
   tests/test-sof-trace.sh
   tests/test-replay-tool.sh
   tests/test-profile-tool.sh
+  tests/test-sof-logic.sh
+  tests/test-nhlt.sh
   ```
 
   Gerçek sisteme hiç dokunmazlar. CI da bunları her script için `bash -n` ve ShellCheck ile birlikte çalıştırır. Shell script'leri macOS'un `/bin/bash` 3.2 sürümüyle çalışmaya devam etmeli.
