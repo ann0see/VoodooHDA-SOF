@@ -5,6 +5,7 @@
 #   ./build-kext.sh                 # -> build/VoodooHDA.kext
 #   KEXT_VERSION=3.6.9 ./build-kext.sh
 #   SOF_LANG=tr ./build-kext.sh     # Turkish names for the SOF microphone devices
+#   SOF_PROFILES=hp-probook-440-g9 ./build-kext.sh   # only these profiles (and their firmware) in the kext
 #
 # The SOF part comes from the profile catalog sof/profiles.json: every file it names is checked
 # against sof/SHA256SUMS, and sof/profile_tool.py checks the catalog (references, IPC3 contract,
@@ -28,6 +29,7 @@ BUNDLE_ID=org.voodoo.driver.VoodooHDA
 KEXT_VERSION="${KEXT_VERSION:-3.6.9}"
 SOF_LANG="${SOF_LANG:-en}"
 SOFDIR="${SOFDIR:-$ROOT/sof}"
+SOF_PROFILES="${SOF_PROFILES:-}"
 MIN_OS=10.13
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -42,6 +44,12 @@ fi
 
 # ---------------------------------------------------------------- preflight
 case "$SOF_LANG" in en) LANGDEF=0 ;; tr) LANGDEF=1 ;; *) die "SOF_LANG must be en or tr" ;; esac
+PSEL=()
+if [ -n "$SOF_PROFILES" ]; then
+	printf '%s' "$SOF_PROFILES" | grep -Eq '^[a-z0-9][a-z0-9.-]*(,[a-z0-9][a-z0-9.-]*)*$' ||
+		die "SOF_PROFILES must be profile ids separated by commas"
+	PSEL=(--profiles "$SOF_PROFILES")
+fi
 # goes into C source and Info.plist: digits and dots, optionally a letter+digits suffix (3.6.9d19)
 printf '%s' "$KEXT_VERSION" | grep -Eq '^[0-9]{1,4}(\.[0-9]{1,4}){0,2}([a-z]{1,2}[0-9]{1,4})?$' ||
 	die "KEXT_VERSION '$KEXT_VERSION' is not like 3.6.9 or 3.6.9d19"
@@ -90,9 +98,10 @@ CAT="$SNAP/profiles.json"
 [ -f "$CAT" ] || die "profiles.json is not listed in $SOFDIR/SHA256SUMS"
 python3 -I "$PROFILE_TOOL" check "$CAT" "$SRC/VoodooHDASof.h"
 FWLIST="$WORK/firmware.list"
-python3 -I "$PROFILE_TOOL" firmware "$CAT" "$SRC/VoodooHDASof.h" > "$FWLIST"
-python3 -I "$PROFILE_TOOL" generate "$CAT" "$SRC/VoodooHDASof.h" "$WORK/sof_profiles.cpp"
-python3 -I "$PROFILE_TOOL" inventory "$CAT" "$SRC/VoodooHDASof.h" > "$WORK/inventory"
+python3 -I "$PROFILE_TOOL" firmware "$CAT" "$SRC/VoodooHDASof.h" ${PSEL[@]+"${PSEL[@]}"} > "$FWLIST"
+python3 -I "$PROFILE_TOOL" generate "$CAT" "$SRC/VoodooHDASof.h" "$WORK/sof_profiles.cpp" ${PSEL[@]+"${PSEL[@]}"}
+python3 -I "$PROFILE_TOOL" inventory "$CAT" "$SRC/VoodooHDASof.h" ${PSEL[@]+"${PSEL[@]}"} > "$WORK/inventory"
+python3 -I "$PROFILE_TOOL" manifest "$CAT" "$SRC/VoodooHDASof.h" ${PSEL[@]+"${PSEL[@]}"} > "$WORK/manifest.json"
 
 # ---------------------------------------------------------------- compile
 # Same as the Xcode kext template + project settings (OTHER_CFLAGS, -O3, fast-math, LTO).
@@ -215,6 +224,8 @@ else
   BUILD_ID=nogit
 fi
 /usr/libexec/PlistBuddy -c "Add :VoodooSofBuild string $BUILD_ID-$SOF_LANG" "$P"
+# what the kext carries (plan 18.3 / V20): CI compares it with profile_tool.py manifest
+plutil -insert VoodooSofCatalog -string "$(cat "$WORK/manifest.json")" "$P" || die "cannot record the profile manifest"
 if grep -Eq '\$\(|\$\{' "$P"; then die "unsubstituted variable in Info.plist"; fi
 plutil -lint "$P" >/dev/null || die "Info.plist does not lint"
 pv() { /usr/libexec/PlistBuddy -c "Print :$1" "$P" 2>/dev/null || true; }
@@ -237,6 +248,8 @@ codesign -v "$KEXT" 2>/dev/null || die "codesign verification failed"
   echo "clang:         $(xcrun clang --version | head -1)"
   echo "min macOS:     $MIN_OS (deployment target only; tested on macOS 26 Tahoe)"
   echo "language:      $SOF_LANG"
+  echo "driver commit: $BUILD_ID"
+  echo "selection:     ${SOF_PROFILES:-all profiles}"
   cat "$WORK/inventory"
   echo "kext binary:   sha256 $(shasum -a 256 "$EXE" | awk '{print $1}')"
 } > "$WORK/build-info"

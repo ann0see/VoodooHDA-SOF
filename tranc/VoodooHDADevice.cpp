@@ -859,7 +859,7 @@ bool VoodooHDADevice::initHardware(IOService *provider)
 
 	/* Intel SOF DSP: only after the regular HDA bring-up is complete. A failure here
 	 * never fails VoodooHDA itself. */
-	if (VoodooHDASof::isEnabled(mDeviceId)) {
+	if (VoodooHDASof::isEnabled(this)) {
 		mSof = VoodooHDASof::withDevice(this);
 		if (mSof && !mSof->start()) {
 			errorMsg("VoodooHDA SOF: start failed, continuing without DSP\n");

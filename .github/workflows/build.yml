@@ -36,6 +36,12 @@ jobs:
       - name: Profile catalog (sof/profile_tool.py, golden reference + negative cases)
         run: tests/test-profile-tool.sh
 
+      - name: Lifecycle mock tests (tranc/VoodooHDASofLogic.h)
+        run: tests/test-sof-logic.sh
+
+      - name: NHLT parser (bounds, normalized signature)
+        run: tests/test-nhlt.sh
+
   build:
     runs-on: macos-15
     steps:
@@ -55,6 +61,15 @@ jobs:
           mkdir -p out/en
           ditto build/VoodooHDA.kext out/en/VoodooHDA.kext
           cp build/VoodooHDA.kext.build-info out/en/build-info
+
+      - name: Kext profile manifest = catalog (V20)
+        run: |
+          set -euo pipefail
+          want=$(python3 -I sof/profile_tool.py manifest sof/profiles.json tranc/VoodooHDASof.h)
+          have=$(plutil -extract VoodooSofCatalog raw out/en/VoodooHDA.kext/Contents/Info.plist)
+          [ "$want" = "$have" ] || { echo "manifest differs"; echo "$want"; echo "$have"; exit 1; }
+          nm out/en/VoodooHDA.kext/Contents/MacOS/VoodooHDA | grep -c ' _gSofFw[0-9]*$' | grep -qx "$(python3 -I sof/profile_tool.py firmware sof/profiles.json tranc/VoodooHDASof.h | wc -l | tr -d ' ')"
+          python3 -I sof/profile_tool.py matrix sof/profiles.json tranc/VoodooHDASof.h
 
       - name: Installer tests (macOS /bin/bash 3.2, fake /Library/Extensions)
         run: /bin/bash tests/test-install-kext.sh out/en/VoodooHDA.kext

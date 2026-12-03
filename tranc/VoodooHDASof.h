@@ -227,34 +227,67 @@ struct SofSpan {
 	UInt32 first;
 	UInt32 count;
 };
+#include "VoodooHDASofLogic.h"
+#define SOF_NO_CREATOR			SOF_LOGIC_NO_CREATOR
+struct SofPlatformDesc {
+	const char *id;
+	const char *backend;		/* "ipc3-cavs": the only backend this driver has */
+};
 struct SofFirmwareDesc {
 	const char *id;
 	const unsigned char *data;
 	const unsigned int *size;	/* the embedded blob's size symbol */
 	UInt32 expectSize;		/* what the catalog saw; checked against *size at start */
+	UInt32 abi;			/* checked against FW_READY */
 };
 struct SofTopologyDesc {
 	const char *id;
 	const SofReplayMsg *msgs;
+	const UInt16 *creator;		/* per message: init index that created what it frees, or SOF_NO_CREATOR */
 	UInt32 count;
 	SofSpan init, pcmParams, start, stop, pcmFree, teardown;	/* in this order, covering msgs */
 	UInt32 ctrlSwitch, ctrlVolume;		/* SET_VALUE messages inside init */
 };
 struct SofCaptureSpec {
-	UInt32 rateHz, channels, bits;
+	UInt32 rateHz, channels, bits, ringBytes, periodBytes;
 };
 struct SofProfileDesc {
 	const char *id;
 	const char *label;
-	const char *platform;
-	const char *status;
+	const char *status;		/* "reference-tested" or "candidate" */
+	const SofPlatformDesc *platform;
 	const SofFirmwareDesc *fw;
 	const SofTopologyDesc *topo;
 	SofCaptureSpec capture;
 };
+#define SOF_MATCH_SUBSYS		1U
+#define SOF_MATCH_REV			2U
 struct SofPciMatch {
+	UInt16 vendor, device, subVendor, subDevice;
+	UInt8 revision, flags;		/* SOF_MATCH_*: which of subsystem / revision the rule checks */
+	UInt16 profile;			/* index into gSofProfiles */
+};
+struct SofPciId {
 	UInt16 vendor, device;
-	UInt32 profile;		/* index into gSofProfiles */
+};
+struct SofUnsupported {
+	UInt16 vendor, device;
+	const char *reason;
+};
+/* what matching found for a controller (published as "SofMatch" on the VoodooHDA device) */
+enum SofMatchState {
+	kSofMatchNone = 0,		/* not an SOF candidate at all */
+	kSofMatchMatched,
+	kSofMatchCandidateNeedsOptIn,	/* only a "candidate" profile: needs -voodoosofcandidate */
+	kSofMatchNoProfile,		/* a known DSP platform, but no profile for this machine */
+	kSofMatchUnsupported,		/* known and refused (e.g. ACE/IPC4) */
+	kSofMatchAmbiguous,
+	kSofMatchBadProfile,		/* the profile does not fit this build (format, firmware size) */
+};
+struct SofMatch {
+	SofMatchState state;
+	const SofProfileDesc *profile;
+	const char *reason;
 };
 
 struct SofStream {
@@ -271,13 +304,15 @@ struct SofStream {
 class VoodooHDASof : public OSObject
 {
 	OSDeclareDefaultStructors(VoodooHDASof)
+	friend struct SofReplayIo;
 
 public:
 	/* true when -voodoosof is present and the controller is a supported DSP part */
-	static bool isEnabled(UInt32 deviceId);
-	static bool isSofHardware(UInt32 deviceId);	/* PCI ID in the catalog; silent, no boot-arg check */
-	/* the validated profile for this controller, or NULL (then SOF stays off) */
-	static const SofProfileDesc *findProfile(UInt32 deviceId);
+	static bool isEnabled(VoodooHDADevice *device);
+	static bool isSofHardware(UInt32 deviceId);	/* a DSP platform's candidate PCI ID; silent, no boot-arg check */
+	/* the one profile for this controller (PCI ID, subsystem, revision), or why there is none */
+	static SofMatch matchDevice(UInt32 deviceId, UInt32 subsysId, UInt8 revision, bool candidateOk);
+	static const char *matchStateName(SofMatchState s);
 	static VoodooHDASof *withDevice(VoodooHDADevice *device);
 
 	bool start();
@@ -331,7 +366,8 @@ private:
 	UInt32 mHostBox, mHostBoxSize;	/* DOWNBOX: host writes requests */
 	UInt32 mDspBox, mDspBoxSize;	/* UPBOX: DSP writes replies/notifications */
 	const SofProfileDesc *mProfile;	/* chosen in initWithDevice, immutable afterwards */
-	bool mTopology;			/* init done, needs teardown */
+	bool mTopology;			/* init started, needs teardown */
+	UInt32 mInitDone;		/* init messages acknowledged: teardown frees only what they created */
 	bool mPcmParams;		/* PCM_PARAMS done, needs PCM_FREE */
 	bool mCapturing;		/* host DMA + TRIG_START done */
 	SofStream mDmic;		/* DMIC host capture stream */
@@ -444,12 +480,16 @@ private:
 	bool ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *reply, UInt32 replyMax);
 	void serviceNotification();
 	bool replay(SofSpan span);
+	bool replayInit();
 	bool replayOne(UInt32 idx, const UInt8 *payloadOverride = NULL);
 	void teardownTopology();
 	bool sendCtrl(UInt32 replayIdx, UInt32 value, const char *what);
 
 	/* M3: DMIC capture (hda-pcm.c, hda-stream.c, ipc3-pcm.c, sof-utils.c) */
 	bool dmicAlloc();
+	bool dmicSendPcmParams();
+	void dmicRestoreControls();
+	void dmicHostDmaStart();
 	void dmicFree();
 	bool dmicHwParams();
 	void dmicHwStop();

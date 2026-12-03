@@ -9,5 +9,6 @@ op pcm_free      #23-23 PCM_FREE sha256 64b5e22294285093f6d9a76ee1b8be0141e61d69
 op teardown      #24-31 COMP_FREE,BUFFER_FREE,COMP_FREE,BUFFER_FREE,COMP_FREE,BUFFER_FREE,COMP_FREE,PIPE_FREE sha256 ccb6ab75f45f6348c892ae946bb7aa474e00c9e77198ba95107f47459e17fe0f
 control switch #9 SET_VALUE sha256 34163ca214881e62bdd4ec56bde83cd91fe36c774fb064b007603512500b0d6a
 control volume #10 SET_VALUE sha256 ffde9222c63799cbdbdf2c9b9a97c1cc3ab9c38c5c5afdd05cf3f6b76d6f612d
-capture 48000 Hz 2 ch 16 bit
-match 8086:51c8
+teardown frees what #2,4,5,7,8,11,12,1 created
+capture 48000 Hz 2 ch 16 bit ring 65536 period 4096
+match 8086:51c8 subsystem 103c:8977

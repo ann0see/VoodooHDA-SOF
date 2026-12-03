@@ -1,10 +1,23 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "platforms": [
+    {
+      "id": "cavs-adl-ipc3",
+      "backend": "ipc3-cavs",
+      "pci": ["8086:51c8"],
+      "capture_modes": [
+        { "rate_hz": 48000, "channels": 2, "bits": 16, "ring_bytes": 65536, "period_bytes": 4096 }
+      ],
+      "quirks": []
+    }
+  ],
   "firmware": [
     {
       "id": "sof-adl-v2.2",
       "file": "firmware/sof-adl.ri",
       "ipc": "IPC3",
+      "version": "2.2.0",
+      "abi": "3:22:1",
       "platforms": ["cavs-adl-ipc3"],
       "source": "sof-bin v2.2.x, sof-v2.2/intel-signed/sof-adl.ri",
       "licence": "firmware/LICENCE.Intel"
@@ -33,9 +46,38 @@
       "platform": "cavs-adl-ipc3",
       "firmware": "sof-adl-v2.2",
       "topology": "sof-hda-generic-2ch",
-      "match": { "pci": ["8086:51c8"] },
-      "capture": { "rate_hz": 48000, "channels": 2, "bits": 16 },
-      "status": "reference-tested"
+      "match": [{ "pci": "8086:51c8", "subsystem": "103c:8977" }],
+      "capture": { "rate_hz": 48000, "channels": 2, "bits": 16, "ring_bytes": 65536, "period_bytes": 4096 },
+      "nhlt": { "normalizer": 1, "signature": "8609d2c8a7eaf313e0e90e4b9e59cae29e60d7123a00e84cc5e0242ed6b31373" },
+      "quirks": [],
+      "status": "reference-tested",
+      "tested": {
+        "macos": "26.7.3",
+        "capture": "yes",
+        "noise_reduction": "yes",
+        "mute_volume": "yes",
+        "two_inputs": "yes",
+        "long_capture": "yes",
+        "d0i3": "yes",
+        "sleep_wake": "no",
+        "noise_gate": "experimental"
+      }
+    },
+    {
+      "id": "adl-p-generic-2ch",
+      "label": "Other Alder Lake-P laptops (2-ch DMIC)",
+      "platform": "cavs-adl-ipc3",
+      "firmware": "sof-adl-v2.2",
+      "topology": "sof-hda-generic-2ch",
+      "match": [{ "pci": "8086:51c8" }],
+      "capture": { "rate_hz": 48000, "channels": 2, "bits": 16, "ring_bytes": 65536, "period_bytes": 4096 },
+      "quirks": [],
+      "status": "candidate"
     }
+  ],
+  "unsupported": [
+    { "pci": "8086:7e28", "reason": "Meteor Lake: ACE DSP, IPC4 only (needs its own backend)" },
+    { "pci": "8086:7f50", "reason": "Arrow Lake: ACE DSP, IPC4 only (needs its own backend)" },
+    { "pci": "8086:a828", "reason": "Lunar Lake: ACE DSP, IPC4 only (needs its own backend)" }
   ]
 }
