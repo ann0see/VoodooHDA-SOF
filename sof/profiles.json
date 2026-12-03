@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "firmware": [
+    {
+      "id": "sof-adl-v2.2",
+      "file": "firmware/sof-adl.ri",
+      "ipc": "IPC3",
+      "platforms": ["cavs-adl-ipc3"],
+      "source": "sof-bin v2.2.x, sof-v2.2/intel-signed/sof-adl.ri",
+      "licence": "firmware/LICENCE.Intel"
+    }
+  ],
+  "topologies": [
+    {
+      "id": "sof-hda-generic-2ch",
+      "replay": "ipc-replay.json",
+      "ipc": "IPC3",
+      "ops": {
+        "init": [0, 19],
+        "pcm_params": [20, 20],
+        "trigger_start": [21, 21],
+        "trigger_stop": [22, 22],
+        "pcm_free": [23, 23],
+        "teardown": [24, 31]
+      },
+      "controls": { "switch": 9, "volume": 10 }
+    }
+  ],
+  "profiles": [
+    {
+      "id": "hp-probook-440-g9",
+      "label": "HP ProBook 440 G9",
+      "platform": "cavs-adl-ipc3",
+      "firmware": "sof-adl-v2.2",
+      "topology": "sof-hda-generic-2ch",
+      "match": { "pci": ["8086:51c8"] },
+      "capture": { "rate_hz": 48000, "channels": 2, "bits": 16 },
+      "status": "reference-tested"
+    }
+  ]
+}

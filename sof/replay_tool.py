@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Check sof/ipc-replay.json against what the driver expects, and generate the C++ table.
+"""The reference replay's legacy contract (golden fixture for the profile catalog).
 
-  python3 -I sof/replay_tool.py check    ipc-replay.json VoodooHDASof.h
-  python3 -I sof/replay_tool.py generate ipc-replay.json VoodooHDASof.h out.cpp
+  python3 -I sof/replay_tool.py check ipc-replay.json VoodooHDASof.h
 
-The driver (tranc/VoodooHDASof.cpp) uses fixed replay indices: #0-19 topology, #20 PCM_PARAMS
-(patched at SOF_PCMP_* offsets), #21/22 trigger, #23 PCM_FREE, #24-31 teardown, #9/#10 the
-switch/volume SET_VALUE (patched at SOF_CTRL_CHAN_VALUE). This is that contract, written down
-once: the exact message types per index, the IPC3 command word of every type, and the payload
-sizes the patched fields need. Offsets and limits are read from VoodooHDASof.h, so the header
-stays the single source. Exit 1 with a message on the first problem.
+Up to 3.6.9-sof4 the driver used fixed replay indices: #0-19 topology, #20 PCM_PARAMS (patched at
+SOF_PCMP_* offsets), #21/22 trigger, #23 PCM_FREE, #24-31 teardown, #9/#10 the switch/volume
+SET_VALUE (patched at SOF_CTRL_CHAN_VALUE). The driver now takes these from the profile catalog
+(sof/profiles.json, sof/profile_tool.py); this check keeps the reference recording pinned to the
+contract it was verified with on the HP ProBook 440 G9, so a refactor cannot drift from it.
+Offsets and limits are read from VoodooHDASof.h. Exit 1 with a message on the first problem.
 """
 import json
 import re
 import sys
 
 PROFILE = 'sof-hda-generic-2ch / IPC3 / 32 messages'
+SWITCH, VOLUME = 9, 10		# the reference topology's capture switch / volume SET_VALUE
 # index -> type: the order the driver relies on
 TYPES = (['CTX_RESTORE', 'PIPE_NEW', 'COMP_NEW', 'CONFIG', 'BUFFER_NEW', 'COMP_NEW', 'SET_DATA',
           'BUFFER_NEW', 'COMP_NEW', 'SET_VALUE', 'SET_VALUE', 'BUFFER_NEW', 'COMP_NEW']
@@ -53,8 +53,8 @@ def header_values(path):
     chan1 = int(m.group(1)) + int(m.group(2))		# chanv[1].value offset
     return {
         'max': num('SOF_IPC_MSG_MAX_SIZE'),
-        'switch': num('SOF_REPLAY_SWITCH'),
-        'volume': num('SOF_REPLAY_VOLUME'),
+        'switch': SWITCH,
+        'volume': VOLUME,
         'set_value_min': chan1 + 4,
         'pcm_params_min': max(num('SOF_PCMP_PHY_ADDR') + 4, num('SOF_PCMP_PAGES') + 4,
                               num('SOF_PCMP_SIZE') + 4, num('SOF_PCMP_STREAM_TAG') + 2),
@@ -63,8 +63,6 @@ def header_values(path):
 
 def load_and_check(json_path, header_path):
     hv = header_values(header_path)
-    if (hv['switch'], hv['volume']) != (9, 10):
-        die('SOF_REPLAY_SWITCH/VOLUME are %d/%d in the header, this profile has 9/10' % (hv['switch'], hv['volume']))
     try:
         with open(json_path) as f:
             msgs = json.load(f)
@@ -105,27 +103,10 @@ def load_and_check(json_path, header_path):
     return out
 
 
-def generate(msgs, dst):
-    lines = ['/* generated from sof/ipc-replay.json (%s) */' % PROFILE, '#include "VoodooHDASof.h"']
-    for i, (_, _, p, _) in enumerate(msgs):
-        lines.append('static const UInt8 p%d[] = { %s };' % (i, ', '.join('0x%02x' % b for b in p)))
-    lines.append('extern "C" {')
-    lines.append('extern __attribute__((visibility("hidden"))) const SofReplayMsg gSofReplay[] = {')
-    for i, (cmd, size, _, typ) in enumerate(msgs):
-        lines.append('\t{ 0x%08xU, %dU, p%d, "%s" },' % (cmd, size, i, typ))
-    lines.append('};')
-    lines.append('extern __attribute__((visibility("hidden"))) const unsigned int gSofReplayCount = %d;' % len(msgs))
-    lines.append('}')
-    with open(dst, 'w') as f:
-        f.write('\n'.join(lines) + '\n')
-
-
 def main(argv):
     if len(argv) == 4 and argv[1] == 'check':
         load_and_check(argv[2], argv[3])
         print('ipc-replay.json OK (%s)' % PROFILE)
-    elif len(argv) == 5 and argv[1] == 'generate':
-        generate(load_and_check(argv[2], argv[3]), argv[4])
     else:
         sys.stderr.write(__doc__)
         sys.exit(2)

@@ -2,6 +2,18 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
+## Yayınlanmadı
+
+### Değişenler (çoklu cihaz altyapısı, plan v2 PR-01…07)
+- **Profil kataloğu** `sof/profiles.json`: firmware, topolojiler ve cihazlar artık kod değil, veri. Sürücü açılışta PCI kimliğine göre doğrulanmış tek bir profil seçer ve sonradan değiştirmez. Eşleşen profil yoksa ya da eşleşme belirsizse SOF kapalı kalır. Firmware, topoloji işlemleri, kontroller ve kayıt biçimi bu profilden gelir. `candidate` durumundaki bir profil yalnızca `-voodoosofcandidate` ile kullanılır. `SofHealth`, Profile, ProfileStatus, Platform, Firmware ve Topology alanlarını gösterir.
+- Sabit replay numaraları kalktı. Topoloji artık isimli işlemlere (`init`, `pcm_params`, `trigger_start`, `trigger_stop`, `pcm_free`, `teardown`) ve kontrollere (`switch`, `volume`) bölünüyor. HP ProBook 440 G9 için bunlar eskisiyle tam olarak aynı: #0-19, #20, #21, #22, #23, #24-31 ve #9/#10. Üretilen mesaj tablosu da eskisiyle bayt bayt aynı.
+- `sof/profile_tool.py` kataloğu derleme sırasında kontrol eder ve tabloları üretir. Kontrol ettikleri: referanslar, IPC3 komut kelimeleri ve boyutları, işlem yapıları, teardown'ın init'e uyumu, aynı firmware/topoloji içeriğinin tekrarı, belirsiz PCI eşleşmeleri ve SHA-256. IPC4 ile desteklenmeyen kayıt biçimlerini reddeder. Her firmware dosyası bir kez gömülür. `build-info` kataloğu, profilleri, firmware'leri ve topolojileri listeler. `tests/test-profile-tool.sh` (46 test) referans profili bir golden dosyaya sabitler ve eski numaralarla bağımsız olarak karşılaştırır.
+- Kayıt biçiminin tek kaynağı var (`SOF_DMIC_*`). Frame boyutu bundan türetilir ve derleme sırasında kontrol edilir.
+
+### Düzeltilenler
+- Bekçi: donan bir kayıt 10 sn'lik bekleme süresi içinde bildirilirse istek düşüyordu. Motor donmayı her kayıt döneminde yalnızca bir kez bildirdiği için mikrofon sessiz kalabiliyordu. Yeniden başlatma artık bekleme süresinin sonuna erteleniyor (açılış başına yine en fazla 5 kez).
+- `tools/sof-test/stress.sh`, kontrol edemediği durumlarda OK diyebiliyordu. Artık şunlar da sorun sayılıyor: okunamayan kernel log'u, başarısız `sofctl` çağrıları, okunamayan SofHealth sayaçları, kaybolan sonuçlar ve artan watchdog/stall/IPC-timeout sayaçları.
+
 ## 3.6.9-sof4 (2026-12-02), deneysel
 
 HP ProBook 440 G9'da test edildi: bekçi donan bir kaydı 0,8 sn'de, IPC hatasını 0,2 sn'de geri getirdi; 179 kayıtlık stres testinde hata da yanlış bekçi tetiklemesi de olmadı. Yakın ses kapısı yeni: sentetik sinyallerle denendi ve varsayılan olarak kapalı. Kurulum script'inin KDK'sız yolu sahte ortam testleriyle sınanıyor.

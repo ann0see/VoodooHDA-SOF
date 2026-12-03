@@ -2,6 +2,18 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
+## Unreleased
+
+### Changed (multi-device groundwork, plan v2 PR-01…07)
+- **Profile catalog** `sof/profiles.json`: firmware, topologies and devices are data now, not code. The driver picks one validated profile at start by PCI ID (none, or an ambiguous match: SOF stays off) and never switches; firmware, topology operations, controls and capture format all come from it. A `candidate` profile is only used with `-voodoosofcandidate`. `SofHealth` shows Profile, ProfileStatus, Platform, Firmware and Topology.
+- The fixed replay indices are gone: the topology is cut into named operations (`init`, `pcm_params`, `trigger_start`, `trigger_stop`, `pcm_free`, `teardown`) and controls (`switch`, `volume`). For the HP ProBook 440 G9 they are exactly the old #0-19, #20, #21, #22, #23, #24-31 and #9/#10, and the generated message table is byte-identical to before.
+- `sof/profile_tool.py` checks the catalog at build time (references, IPC3 command words and sizes, operation shapes, teardown vs. init, duplicate firmware/topology content, ambiguous PCI matches, IPC4 and unsupported capture formats refused, SHA-256) and generates the tables; each firmware blob is embedded once. `build-info` lists the catalog, profiles, firmware and topologies. `tests/test-profile-tool.sh` (46 tests) pins the reference profile to a golden file and checks it independently against the old indices.
+- The capture format has one source (`SOF_DMIC_*`, frame size derived and checked at compile time).
+
+### Fixed
+- Watchdog: a frozen capture reported during the 10 s cooldown was dropped, and since an engine reports a freeze once per capture generation, the mic could stay silent. The restart is now postponed to the end of the cooldown (still at most 5 per boot).
+- `tools/sof-test/stress.sh` could report OK when it could not check: an unreadable kernel log, failing `sofctl` calls, unreadable SofHealth counters or lost results now count as problems, and rising watchdog/stall/IPC-timeout counters too.
+
 ## 3.6.9-sof4 (2026-12-02), experimental
 
 Tested on the HP ProBook 440 G9: the watchdog brought a frozen capture back in 0.8 s and an IPC failure in 0.2 s, and a stress run of 179 recordings had no failures and no false watchdog restarts. The near-voice gate is new: it was checked on synthetic signals and is off by default. The installer's no-KDK path is covered by the hermetic tests.

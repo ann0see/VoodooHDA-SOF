@@ -54,12 +54,13 @@ Pull request'ler memnuniyetle karşılanır. Lütfen küçük ve tek konulu tutu
   /bin/bash tests/test-install-sofmicbar.sh tools/SofMicBar/build/SofMicBar.app
   tests/test-sof-trace.sh
   tests/test-replay-tool.sh
+  tests/test-profile-tool.sh
   ```
 
   Gerçek sisteme hiç dokunmazlar. CI da bunları her script için `bash -n` ve ShellCheck ile birlikte çalıştırır. Shell script'leri macOS'un `/bin/bash` 3.2 sürümüyle çalışmaya devam etmeli.
 - **Kernel kodu** (`tranc/`): gerçek donanımda test edin, ardından `tools/sof-test/stress.sh` çalıştırın. Pull request'te hangi laptopu, macOS sürümünü ve boot-args değerini kullandığınızı yazın ve açılış log'unu yapıştırın. Kext hatası makineyi kernel panic'e sokabilir, geri dönebileceğiniz çalışan bir kext saklayın.
 - **Belgeler:** README, CHANGELOG ve bu dosya İngilizce ve Türkçe olarak var. Birini yazamıyorsanız pull request'te belirtin, çevirisi yapılır.
-- **SOF verileri:** `sof/firmware/` ve `sof/ipc-replay.json`, `sof/SHA256SUMS` ile doğrulanır. `sof/replay_tool.py check sof/ipc-replay.json tranc/VoodooHDASof.h` tekrar verisini sürücünün beklentisine göre (türler, komutlar, boyutlar) kontrol eder; `build-kext.sh` bunu her derlemede çalıştırır.
+- **SOF verileri:** `sof/` içindeki her şey `sof/SHA256SUMS` ile doğrulanır. Yeni bir cihaz, yeni sürücü kodu değil, `sof/profiles.json` içinde bir profildir; gerçek makinede test edilene kadar durumu `candidate` olarak kalır. `python3 -I sof/profile_tool.py check sof/profiles.json tranc/VoodooHDASof.h` profili kontrol eder; `build-kext.sh` bunu her derlemede çalıştırır. Golden referans profili dahil `tests/test-profile-tool.sh` geçmeye devam etmelidir.
 
 ## Lisans
 

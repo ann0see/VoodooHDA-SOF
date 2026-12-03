@@ -33,6 +33,9 @@ jobs:
       - name: IPC replay contract (sof/replay_tool.py, negative cases)
         run: tests/test-replay-tool.sh
 
+      - name: Profile catalog (sof/profile_tool.py, golden reference + negative cases)
+        run: tests/test-profile-tool.sh
+
   build:
     runs-on: macos-15
     steps:

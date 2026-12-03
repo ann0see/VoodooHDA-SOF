@@ -30,7 +30,7 @@ On Alder Lake and other recent Intel laptops, the internal microphones are not o
 
 ## Requirements
 
-- An Intel HDA controller with the cAVS DSP enabled: PCI device ID in `kSofDeviceIds` (`tranc/VoodooHDASof.cpp`), currently only `0x51C8`.
+- An Intel HDA controller with the cAVS DSP enabled and a validated profile in `sof/profiles.json` (currently only PCI `8086:51C8`, HP ProBook 440 G9). Without a matching profile SOF stays off and VoodooHDA works as usual. A profile with status `candidate` (data collected, not yet tested on that machine) is only used with the extra boot-arg `-voodoosofcandidate`.
 - A firmware/BIOS that leaves the DSP visible. If Linux uses `snd_sof_pci_intel_tgl` for audio on your machine, the DSP is visible.
 - To build: Xcode Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
 
@@ -72,7 +72,7 @@ SOF_LANG=tr ./build-kext.sh     # Turkish device names ("Dahili Mikrofon")
 tools/SofMicBar/build.sh        # -> tools/SofMicBar/build/SofMicBar.app
 ```
 
-The firmware and the IPC replay data are in `sof/` and are checked against `sof/SHA256SUMS` during the build.
+The firmware, the IPC replay data and the profile catalog are in `sof/`. The build checks them against `sof/SHA256SUMS` and `sof/profile_tool.py` (see [sof/README.md](sof/README.md)).
 
 ## Install
 

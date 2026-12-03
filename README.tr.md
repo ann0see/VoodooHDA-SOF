@@ -30,7 +30,7 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 
 ## Gereksinimler
 
-- cAVS DSP'si açık bir Intel HDA denetleyicisi. PCI cihaz kimliği `kSofDeviceIds` (`tranc/VoodooHDASof.cpp`) listesinde olmalı. Şu an yalnızca `0x51C8` var.
+- cAVS DSP'si açık bir Intel HDA denetleyicisi ve `sof/profiles.json` içinde doğrulanmış bir profil. Şu an yalnızca PCI `8086:51C8` (HP ProBook 440 G9) var. Eşleşen profil yoksa SOF kapalı kalır, VoodooHDA her zamanki gibi çalışır. Durumu `candidate` olan bir profil (verisi toplanmış ama o makinede henüz test edilmemiş) yalnızca ek `-voodoosofcandidate` boot-arg'ı ile kullanılır.
 - DSP'yi görünür bırakan bir firmware/BIOS. Makinenizde Linux ses için `snd_sof_pci_intel_tgl` kullanıyorsa DSP görünür demektir.
 - Derlemek için Xcode Command Line Tools (`xcode-select --install`). Xcode'un kendisi gerekmez.
 
@@ -72,7 +72,7 @@ SOF_LANG=tr ./build-kext.sh     # Türkçe cihaz adları ("Dahili Mikrofon")
 tools/SofMicBar/build.sh        # -> tools/SofMicBar/build/SofMicBar.app
 ```
 
-Firmware ve IPC tekrar verisi `sof/` klasöründedir. Derleme sırasında `sof/SHA256SUMS` ile doğrulanırlar.
+Firmware, IPC tekrar verisi ve profil kataloğu `sof/` klasöründedir. Derleme bunları `sof/SHA256SUMS` ve `sof/profile_tool.py` ile doğrular (bkz. [sof/README.tr.md](sof/README.tr.md)).
 
 ## Kurulum
 

@@ -2,14 +2,23 @@
 
 **English** | [Türkçe](README.tr.md)
 
-`build-kext.sh` embeds two files from this directory into `VoodooHDA.kext`. It checks both against `SHA256SUMS` first.
+`build-kext.sh` builds the SOF part of `VoodooHDA.kext` from the **profile catalog** `profiles.json`. Every file in `SHA256SUMS` is copied into a private snapshot and checked first; `profile_tool.py` then checks the catalog and writes the driver's read-only tables. Each firmware blob is embedded once, however many profiles use it.
+
+| Catalog part | What it says |
+|---|---|
+| `firmware` | one entry per signed blob: file, IPC protocol, platforms it was validated on |
+| `topologies` | one IPC3 message list (`ipc-replay.json`) cut into named operations: `init`, `pcm_params`, `trigger_start`, `trigger_stop`, `pcm_free`, `teardown`, plus the `switch`/`volume` controls |
+| `profiles` | a validated device: PCI match, platform, firmware, topology, capture format, status (`reference-tested` or `candidate`) |
+
+`profile_tool.py check` refuses, among others: unknown keys, missing references, IPC4, an unknown platform, any capture format other than 48 kHz/2 ch/16 bit, wrong IPC3 command words or sizes, operations that are out of order or leave gaps, a teardown that does not free what init creates, the same firmware or topology content twice, and a PCI ID that leads to two different profiles. The driver picks one profile at start (or none: then SOF stays off) and never switches. `tests/test-profile-tool.sh` covers these rules and pins the reference profile to `tests/golden/hp-probook-440-g9.txt`.
 
 | File | What it is | Source / licence |
 |---|---|---|
 | `firmware/sof-adl.ri` | Intel-signed Sound Open Firmware for Alder Lake (SOF 2.2.0, IPC3, ABI 3:22:1) | [thesofproject/sof-bin](https://github.com/thesofproject/sof-bin) `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri`, unmodified (git blob `7f5246dd…`). Licence: `firmware/LICENCE.Intel` (BSD-3-Clause and others; redistribution permitted) |
+| `profiles.json` | The profile catalog (see above) | this repository |
 | `ipc-replay.json` | The IPC3 messages Linux sends after the firmware boots, with their payloads: topology `sof-hda-generic-2ch.tplg` (sof-bin `sof-tplg-v2.2.1`), DMIC DAI config, PCM params and so on | Captured on an HP ProBook 440 G9 running Linux 6.x with `linux-capture/sof-trace.sh`, then converted with `linux-capture/sof_ipc_extract.py` |
 
-The kext boots the firmware, then replays messages #0–19 (pipeline, components, DMIC DAI config). It sends #20–23 (PCM params, trigger start/stop, PCM free) on every capture start and stop, with the DMA addresses patched in. #24–31 free the topology at unload.
+The kext boots the firmware, then sends the topology's `init` operation (#0–19 in the reference: pipeline, components, DMIC DAI config). It sends `pcm_params`, `trigger_start`, `trigger_stop` and `pcm_free` (#20–23) on every capture start and stop, with the DMA addresses patched in. `teardown` (#24–31) frees the topology at unload.
 
 ## Another laptop
 
@@ -18,9 +27,9 @@ The replay contains the DMIC configuration (PDM clocks, number of microphones, �
 1. Boot Linux on the laptop and make sure the internal mic works there with SOF.
 2. Run `sudo bash linux-capture/sof-trace.sh setup`, reboot, then run `sudo bash linux-capture/sof-trace.sh collect`. If your controller or DMIC device differ, pass `--pci` (`lspci -D`) and `--dmic` (`arecord -l`); `--help` lists all options. The output folder has a `MANIFEST.txt`; use it only if it says `COMPLETE` (exit code 0). `PARTIAL` (exit code 2) lists what is missing. `collect` puts the debug settings it changes back and does not clear the kernel log; `cleanup` removes the modprobe option again. The folder contains your kernel log, ACPI tables and a short mic recording, so look through it before you share it.
 3. Run `python3 -I linux-capture/sof_ipc_extract.py ~/sof-ref/trace-*/dmesg-trace.txt ipc-replay.json`.
-4. Check that the message order matches the one above (`type` field). If your topology has a different number of messages, the indices in `tranc/VoodooHDASof.cpp`/`.h` (`replay(0, 19)`, #20–31, `SOF_REPLAY_VOLUME`/`SWITCH`) need adjusting.
-5. Update `SHA256SUMS` with `shasum -a 256 firmware/sof-adl.ri ipc-replay.json > SHA256SUMS`.
+4. Compare it with the existing topologies. If the messages are the same, the new device only needs a profile that points to the existing topology and firmware. If they differ, add a topology entry with its own file and operations (`ops`, `controls`); no driver code changes as long as the shape is the same.
+5. Add the profile with `"status": "candidate"`, update `SHA256SUMS` (`shasum -a 256 firmware/sof-adl.ri firmware/LICENCE.Intel ipc-replay.json profiles.json > SHA256SUMS`, plus any new file) and run `python3 -I profile_tool.py check profiles.json ../tranc/VoodooHDASof.h`. Only a test on the real machine makes it `reference-tested`.
 
-Other platforms (Tiger Lake `sof-tgl.ri`, Raptor Lake) use a different firmware file, and possibly different PCI IDs in `kSofDeviceIds`. They are untested.
+Other platforms (Tiger Lake `sof-tgl.ri`, Raptor Lake) need their own firmware entry and a platform the driver implements; `profile_tool.py` refuses platforms it does not know. They are untested. Meteor Lake and newer (ACE, IPC4) need a separate backend and are refused.
 
 `linux-capture/nhlt_parse.py` decodes the ACPI NHLT table, which shows the DMIC endpoints the BIOS declares.

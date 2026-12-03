@@ -6,8 +6,10 @@
 #   KEXT_VERSION=3.6.9 ./build-kext.sh
 #   SOF_LANG=tr ./build-kext.sh     # Turkish names for the SOF microphone devices
 #
-# The SOF part needs sof/firmware/sof-adl.ri and sof/ipc-replay.json (checked against
-# sof/SHA256SUMS and, for the replay, against what the driver expects); see sof/README.md.
+# The SOF part comes from the profile catalog sof/profiles.json: every file it names is checked
+# against sof/SHA256SUMS, and sof/profile_tool.py checks the catalog (references, IPC3 contract,
+# operations, duplicates, ambiguous matches) before it generates the driver's tables. Each
+# firmware blob is embedded once, however many profiles use it. See sof/README.md.
 #
 # Order: tool and input checks first, then a private snapshot of the SOF data (the bytes that
 # were checked are the bytes that get embedded), then the build in build/.work.<pid>. Only a
@@ -58,8 +60,8 @@ KHDR="$SDK/System/Library/Frameworks/Kernel.framework/Headers"
 CC_KEXT="$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.cc_kext.a"
 [ -f "$CC_KEXT" ] || die "$CC_KEXT not found"
 [ -f "$SOFDIR/SHA256SUMS" ] || die "$SOFDIR/SHA256SUMS not found (see sof/README.md)"
-REPLAY_TOOL="$ROOT/sof/replay_tool.py"
-[ -f "$REPLAY_TOOL" ] || die "$REPLAY_TOOL missing"
+PROFILE_TOOL="$ROOT/sof/profile_tool.py"
+[ -f "$PROFILE_TOOL" ] || die "$PROFILE_TOOL missing"
 
 
 WORK="$OUTDIR/.work.$$"
@@ -70,24 +72,27 @@ mkdir -p "$WORK/data" "$WORK/obj"
 OBJ="$WORK/obj"
 KEXT="$WORK/VoodooHDA.kext"
 
-# ---------------------------------------------------------------- SOF data: snapshot, hash, contract
-# <path relative to $SOFDIR>: copy it into the private snapshot and check the copy's SHA-256
-snapshot() {
-	local want have
-	want=$(awk -v f="$1" '$2==f{print $1}' "$SOFDIR/SHA256SUMS")
-	[ -n "$want" ] || die "$1 is not listed in $SOFDIR/SHA256SUMS"
-	cp "$SOFDIR/$1" "$WORK/data/$(basename "$1")" 2>/dev/null || die "$SOFDIR/$1 missing (see sof/README.md)"
-	have=$(shasum -a 256 "$WORK/data/$(basename "$1")" | awk '{print $1}')
-	[ "$want" = "$have" ] || die "$SOFDIR/$1: SHA-256 mismatch (see sof/README.md)"
-}
-snapshot firmware/sof-adl.ri
-snapshot ipc-replay.json
-FW="$WORK/data/sof-adl.ri"
-RJ="$WORK/data/ipc-replay.json"
-# The driver uses fixed replay indices (VoodooHDASof.cpp / .h): sof/replay_tool.py checks the whole
-# contract (types, command words, sizes, patched fields; offsets read from VoodooHDASof.h) and writes
-# the table from the checked snapshot.
-python3 -I "$REPLAY_TOOL" generate "$RJ" "$SRC/VoodooHDASof.h" "$WORK/sof_replay.cpp"
+# ---------------------------------------------------------------- SOF data: snapshot, hash, catalog
+# Every file in SHA256SUMS (and nothing else) goes into a private snapshot, keeping its relative path;
+# each copy's SHA-256 is checked. The catalog must be one of them. From here on only the snapshot is read.
+SNAP="$WORK/data/sof"
+mkdir -p "$SNAP"
+cp "$SOFDIR/SHA256SUMS" "$SNAP/SHA256SUMS"
+while read -r want rel; do
+	case "$rel" in ""|/*|*..*) die "SHA256SUMS: bad path '$rel'" ;; esac
+	[ -f "$SOFDIR/$rel" ] && [ ! -L "$SOFDIR/$rel" ] || die "$SOFDIR/$rel missing (see sof/README.md)"
+	mkdir -p "$SNAP/$(dirname "$rel")"
+	cp "$SOFDIR/$rel" "$SNAP/$rel"
+	have=$(shasum -a 256 "$SNAP/$rel" | awk '{print $1}')
+	[ "$want" = "$have" ] || die "$SOFDIR/$rel: SHA-256 mismatch (see sof/README.md)"
+done < "$SNAP/SHA256SUMS"
+CAT="$SNAP/profiles.json"
+[ -f "$CAT" ] || die "profiles.json is not listed in $SOFDIR/SHA256SUMS"
+python3 -I "$PROFILE_TOOL" check "$CAT" "$SRC/VoodooHDASof.h"
+FWLIST="$WORK/firmware.list"
+python3 -I "$PROFILE_TOOL" firmware "$CAT" "$SRC/VoodooHDASof.h" > "$FWLIST"
+python3 -I "$PROFILE_TOOL" generate "$CAT" "$SRC/VoodooHDASof.h" "$WORK/sof_profiles.cpp"
+python3 -I "$PROFILE_TOOL" inventory "$CAT" "$SRC/VoodooHDASof.h" > "$WORK/inventory"
 
 # ---------------------------------------------------------------- compile
 # Same as the Xcode kext template + project settings (OTHER_CFLAGS, -O3, fast-math, LTO).
@@ -141,24 +146,28 @@ for entry in "${SOURCES[@]}"; do
   objs+=("$o")
 done
 
-# Embedded SOF firmware (sof-bin v2.2.x/sof-v2.2/intel-signed/sof-adl.ri), from the checked snapshot
-have=$(shasum -a 256 "$FW" | awk '{print $1}')
+# Embedded SOF firmware: one symbol per unique blob of the catalog, from the checked snapshot
 {
-  echo "/* generated from sof-adl.ri sha256 $have */"
-  echo "__attribute__((visibility(\"hidden\"), aligned(16))) const unsigned char gSofFirmware[] = {"
-  xxd -i < "$FW"
-  echo "};"
-  echo "__attribute__((visibility(\"hidden\"))) const unsigned int gSofFirmwareSize = sizeof(gSofFirmware);"
+  while read -r sym rel sha; do
+    printf '%s' "$sym" | grep -Eq '^gSofFw[0-9]{1,3}$' || die "profile_tool: bad firmware symbol '$sym'"
+    [ "$(shasum -a 256 "$SNAP/$rel" | awk '{print $1}')" = "$sha" ] || die "$rel changed in the snapshot"
+    echo "/* $rel sha256 $sha */"
+    echo "__attribute__((visibility(\"hidden\"), aligned(16))) const unsigned char $sym[] = {"
+    xxd -i < "$SNAP/$rel"
+    echo "};"
+    echo "__attribute__((visibility(\"hidden\"))) const unsigned int ${sym}Size = sizeof($sym);"
+  done < "$FWLIST"
 } > "$OBJ/sof_firmware.c"
-echo "  CC  sof_firmware.c ($(wc -c < "$FW" | tr -d ' ') bytes)"
+[ -s "$FWLIST" ] || die "the catalog has no firmware"
+echo "  CC  sof_firmware.c ($(wc -l < "$FWLIST" | tr -d ' ') blob(s))"
 xcrun clang "${CFLAGS[@]}" -arch x86_64 -isysroot "$SDK" -mmacosx-version-min=$MIN_OS -mkernel \
   -nostdinc -O0 -c "$OBJ/sof_firmware.c" -o "$OBJ/sof_firmware.o"
 objs+=("$OBJ/sof_firmware.o")
 
-echo "  CC  sof_replay.cpp"
-mv "$WORK/sof_replay.cpp" "$OBJ/sof_replay.cpp"
-xcrun clang "${CXXFLAGS[@]}" "${COMMON[@]}" -c "$OBJ/sof_replay.cpp" -o "$OBJ/sof_replay.o"
-objs+=("$OBJ/sof_replay.o")
+echo "  CC  sof_profiles.cpp"
+mv "$WORK/sof_profiles.cpp" "$OBJ/sof_profiles.cpp"
+xcrun clang "${CXXFLAGS[@]}" "${COMMON[@]}" -c "$OBJ/sof_profiles.cpp" -o "$OBJ/sof_profiles.o"
+objs+=("$OBJ/sof_profiles.o")
 
 # kmod_info (what Xcode generates as <product>_info.c); KEXT_VERSION was checked above
 cat > "$OBJ/kmod_info.c" <<EOF
@@ -221,8 +230,6 @@ fi
 codesign -v "$KEXT" 2>/dev/null || die "codesign verification failed"
 
 # ---------------------------------------------------------------- build record (written next to the kext)
-FWSHA=$(shasum -a 256 "$FW" | awk '{print $1}')
-RJSHA=$(shasum -a 256 "$RJ" | awk '{print $1}')
 {
   echo "kext:          $BUNDLE_ID $KEXT_VERSION ($BUILD_ID-$SOF_LANG)"
   echo "built:         $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sr)"
@@ -230,8 +237,7 @@ RJSHA=$(shasum -a 256 "$RJ" | awk '{print $1}')
   echo "clang:         $(xcrun clang --version | head -1)"
   echo "min macOS:     $MIN_OS (deployment target only; tested on macOS 26 Tahoe)"
   echo "language:      $SOF_LANG"
-  echo "firmware:      sof-adl.ri sha256 $FWSHA"
-  echo "ipc replay:    ipc-replay.json sha256 $RJSHA ($(sed -n "s/^PROFILE = '\(.*\)'$/\1/p" "$REPLAY_TOOL"))"
+  cat "$WORK/inventory"
   echo "kext binary:   sha256 $(shasum -a 256 "$EXE" | awk '{print $1}')"
 } > "$WORK/build-info"
 

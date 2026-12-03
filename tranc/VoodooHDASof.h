@@ -164,7 +164,12 @@ struct _DmaMemory;
 #define SOF_DMIC_FORMAT			0x0011	/* 48 kHz base, 16 bit, 2 ch */
 #define SOF_DMIC_RATE			48000
 #define SOF_DMIC_CHANNELS		2
-#define SOF_DMIC_FRAME_BYTES		4
+#define SOF_DMIC_BITS			16
+#define SOF_DMIC_FRAME_BYTES		(SOF_DMIC_CHANNELS * SOF_DMIC_BITS / 8)
+/* the one capture format the DMA ring, PCM_PARAMS, the engines and RNNoise are built for */
+static_assert(SOF_DMIC_FRAME_BYTES == 4, "the engines read S16 stereo frames");
+static_assert(SOF_DMIC_BUF_SIZE % SOF_DMIC_PERIOD == 0 && SOF_DMIC_PERIOD % SOF_DMIC_FRAME_BYTES == 0,
+	      "ring = whole periods = whole frames");
 /* PCM_PARAMS payload offsets (after the 8-byte sof_ipc_cmd_hdr) */
 #define SOF_PCMP_PHY_ADDR		24
 #define SOF_PCMP_PAGES			28
@@ -174,14 +179,13 @@ struct _DmaMemory;
 /*
  * Capture gain: volume component 0x33 of the DMIC pipeline. Topology "Capture Volume":
  * 0..70 steps, -50 dB + 1 dB/step, step 0 = mute; "Capture Switch" 0/1.
- * Sent as sof_ipc_ctrl_data (SET_VALUE) built from replay #10 (volume) and #9 (switch).
+ * Sent as sof_ipc_ctrl_data (SET_VALUE) built from the topology's volume / switch messages
+ * (SofTopologyDesc::ctrlVolume / ctrlSwitch; #10 / #9 in the reference topology).
  */
 #define SOF_VOL_STEPS			70
 #define SOF_VOL_MIN_DB			(-50)
 #define SOF_VOL_MAX_DB			20
 #define SOF_VOL_DEFAULT			SOF_VOL_STEPS	/* what the reference trace sets (#10) */
-#define SOF_REPLAY_SWITCH		9
-#define SOF_REPLAY_VOLUME		10
 #define SOF_CTRL_CHAN_VALUE(ch)		(88 + 8 * (ch))	/* payload offset of chanv[ch].value */
 
 /* timeouts (hda.h) */
@@ -203,17 +207,54 @@ enum {
 	kSofStepProbe = 1,	/* map BAR4, read-only register dump */
 	kSofStepRom = 2,	/* core 0 power-up + ROM init, then power down again */
 	kSofStepFw = 3,		/* code loader DMA, FW_ENTERED, FW_READY */
-	kSofStepIpc = 4,	/* mailbox windows, replay topology #0-19, free it again #24-31 */
+	kSofStepIpc = 4,	/* mailbox windows, replay the topology init, free it again (teardown) */
 	kSofStepEngine = 5,	/* topology stays loaded, the capture engines drive the DMIC */
 	kSofStepMax = kSofStepEngine
 };
 
-/* IPC3 replay list generated at build time from sof/ipc-replay.json */
+/*
+ * Profile catalog, generated at build time by sof/profile_tool.py from sof/profiles.json (checked
+ * there: references, IPC3 words and sizes, operation shapes, teardown vs init, duplicates,
+ * ambiguous PCI matches, SHA-256). All read-only; one profile is chosen at start and never changes.
+ */
 struct SofReplayMsg {
 	UInt32 cmd;
 	UInt32 size;		/* including the 8-byte sof_ipc_cmd_hdr */
 	const UInt8 *payload;	/* size - 8 bytes */
 	const char *name;
+};
+struct SofSpan {
+	UInt32 first;
+	UInt32 count;
+};
+struct SofFirmwareDesc {
+	const char *id;
+	const unsigned char *data;
+	const unsigned int *size;	/* the embedded blob's size symbol */
+	UInt32 expectSize;		/* what the catalog saw; checked against *size at start */
+};
+struct SofTopologyDesc {
+	const char *id;
+	const SofReplayMsg *msgs;
+	UInt32 count;
+	SofSpan init, pcmParams, start, stop, pcmFree, teardown;	/* in this order, covering msgs */
+	UInt32 ctrlSwitch, ctrlVolume;		/* SET_VALUE messages inside init */
+};
+struct SofCaptureSpec {
+	UInt32 rateHz, channels, bits;
+};
+struct SofProfileDesc {
+	const char *id;
+	const char *label;
+	const char *platform;
+	const char *status;
+	const SofFirmwareDesc *fw;
+	const SofTopologyDesc *topo;
+	SofCaptureSpec capture;
+};
+struct SofPciMatch {
+	UInt16 vendor, device;
+	UInt32 profile;		/* index into gSofProfiles */
 };
 
 struct SofStream {
@@ -234,7 +275,9 @@ class VoodooHDASof : public OSObject
 public:
 	/* true when -voodoosof is present and the controller is a supported DSP part */
 	static bool isEnabled(UInt32 deviceId);
-	static bool isSofHardware(UInt32 deviceId);	/* PCI ID in the list; silent, no boot-arg check */
+	static bool isSofHardware(UInt32 deviceId);	/* PCI ID in the catalog; silent, no boot-arg check */
+	/* the validated profile for this controller, or NULL (then SOF stays off) */
+	static const SofProfileDesc *findProfile(UInt32 deviceId);
 	static VoodooHDASof *withDevice(VoodooHDADevice *device);
 
 	bool start();
@@ -287,7 +330,8 @@ private:
 	/* M3: IPC + DMIC */
 	UInt32 mHostBox, mHostBoxSize;	/* DOWNBOX: host writes requests */
 	UInt32 mDspBox, mDspBoxSize;	/* UPBOX: DSP writes replies/notifications */
-	bool mTopology;			/* replay #1-19 done, needs #24-31 */
+	const SofProfileDesc *mProfile;	/* chosen in initWithDevice, immutable afterwards */
+	bool mTopology;			/* init done, needs teardown */
 	bool mPcmParams;		/* PCM_PARAMS done, needs PCM_FREE */
 	bool mCapturing;		/* host DMA + TRIG_START done */
 	SofStream mDmic;		/* DMIC host capture stream */
@@ -399,10 +443,10 @@ private:
 	void mboxRead(UInt32 off, void *buf, UInt32 len);
 	bool ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *reply, UInt32 replyMax);
 	void serviceNotification();
-	bool replay(int from, int to);
-	bool replayOne(int idx, const UInt8 *payloadOverride = NULL);
+	bool replay(SofSpan span);
+	bool replayOne(UInt32 idx, const UInt8 *payloadOverride = NULL);
 	void teardownTopology();
-	bool sendCtrl(int replayIdx, UInt32 value, const char *what);
+	bool sendCtrl(UInt32 replayIdx, UInt32 value, const char *what);
 
 	/* M3: DMIC capture (hda-pcm.c, hda-stream.c, ipc3-pcm.c, sof-utils.c) */
 	bool dmicAlloc();

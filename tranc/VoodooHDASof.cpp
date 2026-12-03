@@ -31,15 +31,13 @@
 
 #define INTEL_VID		0x8086U
 
+/* generated from sof/profiles.json (sof/profile_tool.py): the controllers this port was checked against */
 extern "C" {
-extern const unsigned char gSofFirmware[];
-extern const unsigned int gSofFirmwareSize;
+extern const SofProfileDesc gSofProfiles[];
+extern const unsigned int gSofProfileCount;
+extern const SofPciMatch gSofPciMatches[];
+extern const unsigned int gSofPciMatchCount;
 }
-
-/* Controllers whose DSP/DMIC path this port has been checked against. */
-static const UInt16 kSofDeviceIds[] = {
-	0x51C8,		/* Alder Lake PCH-P (HP ProBook 440 G9) */
-};
 
 /* struct sof_bdl / sof_intel_dsp_bdl */
 struct SofBdlEntry {
@@ -91,22 +89,52 @@ bool VoodooHDASof::isEnabled(UInt32 deviceId)
 		SOFLOG("-voodoosof set, but controller %08x is not Intel; SOF disabled", (unsigned)deviceId);
 		return false;
 	}
-	for (size_t i = 0; i < sizeof kSofDeviceIds / sizeof kSofDeviceIds[0]; i++)
-		if ((deviceId >> 16) == kSofDeviceIds[i])
-			return true;
-	SOFLOG("-voodoosof set, but device %04x is not in the supported list; SOF disabled",
-	       (unsigned)(deviceId >> 16));
-	return false;
+	const SofProfileDesc *p = findProfile(deviceId);
+	if (!p) {
+		SOFLOG("-voodoosof set, but device %04x has no validated profile; SOF disabled",
+		       (unsigned)(deviceId >> 16));
+		return false;
+	}
+	/* a candidate profile (data in, not yet tested on that machine) needs an explicit opt-in */
+	if (strcmp(p->status, "reference-tested") != 0 &&
+	    !PE_parse_boot_argn("-voodoosofcandidate", &dummy, sizeof dummy)) {
+		SOFLOG("profile %s is a %s, not reference-tested; add -voodoosofcandidate to try it. SOF disabled",
+		       p->id, p->status);
+		return false;
+	}
+	return true;
 }
 
 bool VoodooHDASof::isSofHardware(UInt32 deviceId)
 {
-	if ((deviceId & 0xFFFF) != INTEL_VID)
-		return false;
-	for (size_t i = 0; i < sizeof kSofDeviceIds / sizeof kSofDeviceIds[0]; i++)
-		if ((deviceId >> 16) == kSofDeviceIds[i])
-			return true;
-	return false;
+	return findProfile(deviceId) != NULL;
+}
+
+/*
+ * One match only: profile_tool.py refuses a PCI ID that leads to two different profiles, and
+ * this refuses it again (NULL = SOF off) rather than picking one. The capture format must be the
+ * one the driver is built for (SOF_DMIC_*); anything else is not guessed at.
+ */
+const SofProfileDesc *VoodooHDASof::findProfile(UInt32 deviceId)
+{
+	const SofProfileDesc *found = NULL;
+	UInt16 ven = (UInt16)(deviceId & 0xFFFF), dev = (UInt16)(deviceId >> 16);
+
+	for (unsigned i = 0; i < gSofPciMatchCount; i++) {
+		const SofPciMatch *m = &gSofPciMatches[i];
+		if (m->vendor != ven || m->device != dev || m->profile >= gSofProfileCount)
+			continue;
+		const SofProfileDesc *p = &gSofProfiles[m->profile];
+		if (found && found != p)
+			return NULL;			/* ambiguous */
+		found = p;
+	}
+	if (!found || !found->fw || !found->topo || !found->fw->data || !found->fw->size ||
+	    *found->fw->size != found->fw->expectSize ||
+	    found->capture.rateHz != SOF_DMIC_RATE || found->capture.channels != SOF_DMIC_CHANNELS ||
+	    found->capture.bits != SOF_DMIC_BITS)
+		return NULL;
+	return found;
 }
 
 VoodooHDASof *VoodooHDASof::withDevice(VoodooHDADevice *device)
@@ -128,6 +156,9 @@ bool VoodooHDASof::initWithDevice(VoodooHDADevice *device)
 		return false;
 	mDev = device;
 	mPci = device->mPciNub;
+	mProfile = findProfile(device->mDeviceId);
+	if (!mProfile)
+		return false;
 	mHdaLen = device->mBarMap->getLength();
 	mDbg = PE_parse_boot_argn("-voodoosofdbg", &val, sizeof val);
 	mStep = kSofStepMax;
@@ -950,8 +981,8 @@ bool VoodooHDASof::traceCopy(UInt32 *lastFsr)
 /* hda_dsp_cl_boot_firmware_iccmax() + wait for FW_READY + post_fw_run */
 bool VoodooHDASof::bootFirmware()
 {
-	const UInt8 *fw = gSofFirmware;
-	UInt32 fwSize = gSofFirmwareSize, payload = 0, v = 0;
+	const UInt8 *fw = mProfile->fw->data;
+	UInt32 fwSize = *mProfile->fw->size, payload = 0, v = 0;
 	int attempt;
 
 	/* ext manifest: payload starts after it (sof_ipc3_fw_parse_ext_man) */
@@ -1156,11 +1187,6 @@ void VoodooHDASof::powerDownDsp()
 /* M3: IPC3                                                                     */
 /* ============================================================================ */
 
-extern "C" {
-extern const SofReplayMsg gSofReplay[];
-extern const unsigned int gSofReplayCount;
-}
-
 void VoodooHDASof::mboxWrite(UInt32 off, const void *buf, UInt32 len)
 {
 	const UInt8 *b = (const UInt8 *)buf;
@@ -1187,10 +1213,10 @@ void VoodooHDASof::mboxRead(UInt32 off, void *buf, UInt32 len)
  */
 bool VoodooHDASof::parseExtManWindows()
 {
-	const UInt8 *fw = gSofFirmware;
+	const UInt8 *fw = mProfile->fw->data;
 	UInt32 full = *(const UInt32 *)(fw + 4), hsz = *(const UInt32 *)(fw + 8);
 
-	if (*(const UInt32 *)fw != SOF_EXT_MAN_MAGIC || full > gSofFirmwareSize || hsz < 16 || hsz >= full)
+	if (*(const UInt32 *)fw != SOF_EXT_MAN_MAGIC || full > *mProfile->fw->size || hsz < 16 || hsz >= full)
 		return false;
 	for (UInt32 off = hsz; off + 8 <= full; ) {
 		UInt32 type = *(const UInt32 *)(fw + off), size = *(const UInt32 *)(fw + off + 4);
@@ -1349,33 +1375,36 @@ bool VoodooHDASof::ipcTx(UInt32 cmd, const UInt8 *payload, UInt32 size, void *re
 	return err == 0;
 }
 
-bool VoodooHDASof::replayOne(int idx, const UInt8 *payloadOverride)
+bool VoodooHDASof::replayOne(UInt32 idx, const UInt8 *payloadOverride)
 {
-	if (idx < 0 || (unsigned)idx >= gSofReplayCount)
+	const SofTopologyDesc *t = mProfile->topo;
+	if (idx >= t->count)
 		return false;
-	const SofReplayMsg *m = &gSofReplay[idx];
+	const SofReplayMsg *m = &t->msgs[idx];
 	bool ok = ipcTx(m->cmd, payloadOverride ? payloadOverride : m->payload, m->size, NULL, 0);
 	if (mDbg || !ok)
-		SOFLOG("  #%02d %-13s %08x %3u B: %s", idx, m->name, (unsigned)m->cmd, (unsigned)m->size, ok ? "ok" : "FAILED");
+		SOFLOG("  #%02u %-13s %08x %3u B: %s", (unsigned)idx, m->name, (unsigned)m->cmd, (unsigned)m->size, ok ? "ok" : "FAILED");
 	return ok;
 }
 
-bool VoodooHDASof::replay(int from, int to)
+/* one operation of the topology, in order; stops at the first failure */
+bool VoodooHDASof::replay(SofSpan span)
 {
-	for (int i = from; i <= to; i++)
-		if (!replayOne(i))
+	for (UInt32 i = 0; i < span.count; i++)
+		if (!replayOne(span.first + i))
 			return false;
 	return true;
 }
 
-/* free the DMIC pipeline: COMP_FREE/BUFFER_FREE/PIPE_FREE (#24-31) */
+/* free the DMIC pipeline: the topology's teardown operation (COMP_FREE/BUFFER_FREE/PIPE_FREE) */
 void VoodooHDASof::teardownTopology()
 {
 	if (!mTopology)
 		return;
-	SOFDBG("freeing topology (#24-31)");
-	for (int i = 24; i <= 31; i++)
-		replayOne(i);
+	const SofSpan &d = mProfile->topo->teardown;
+	SOFDBG("freeing topology (#%u-%u)", (unsigned)d.first, (unsigned)(d.first + d.count - 1));
+	for (UInt32 i = 0; i < d.count; i++)
+		replayOne(d.first + i);
 	mTopology = false;
 }
 
@@ -1393,16 +1422,18 @@ static const UInt32 kSofVolGain[SOF_VOL_STEPS + 1] = {
 };
 
 /* SET_VALUE on the volume component: replay message with both channel values replaced. Caller holds mLock. */
-bool VoodooHDASof::sendCtrl(int replayIdx, UInt32 value, const char *what)
+bool VoodooHDASof::sendCtrl(UInt32 replayIdx, UInt32 value, const char *what)
 {
-	const SofReplayMsg *m = &gSofReplay[replayIdx];
+	const SofTopologyDesc *t = mProfile->topo;
 	UInt8 pl[SOF_IPC_MSG_MAX_SIZE];
 
 	if (!mDsp || !mFwReady || !mTopology)
 		return false;
-	if ((unsigned)replayIdx >= gSofReplayCount || m->size - 8 < SOF_CTRL_CHAN_VALUE(1) + 4 ||
-	    m->size - 8 > sizeof pl) {
-		SOFLOG("error: replay #%d is not a 2-channel SET_VALUE", replayIdx);
+	if (replayIdx >= t->count)
+		return false;
+	const SofReplayMsg *m = &t->msgs[replayIdx];
+	if (m->size - 8 < SOF_CTRL_CHAN_VALUE(1) + 4 || m->size - 8 > sizeof pl) {
+		SOFLOG("error: replay #%u is not a 2-channel SET_VALUE", (unsigned)replayIdx);
 		return false;
 	}
 	memcpy(pl, m->payload, m->size - 8);
@@ -1543,7 +1574,7 @@ void VoodooHDASof::dmicHwStop()
 	hdaUpdate32(mPpCap + SOF_PP_PPCTL, 1U << s->index, 0);
 }
 
-/* PCM_PARAMS (#20, patched) + host DMA start + TRIG_START (#21). Caller holds mLock. */
+/* PCM_PARAMS (patched) + host DMA start + TRIG_START: the topology's pcm_params / trigger_start. Caller holds mLock. */
 bool VoodooHDASof::dmicStart()
 {
 	SofStream *s = &mDmic;
@@ -1562,10 +1593,11 @@ bool VoodooHDASof::dmicStart()
 		return false;
 	}
 
-	const SofReplayMsg *pm = &gSofReplay[20];
+	const SofTopologyDesc *t = mProfile->topo;
+	const SofReplayMsg *pm = &t->msgs[t->pcmParams.first];
 	UInt8 pl[SOF_IPC_MSG_MAX_SIZE];
-	if (pm->cmd != SOF_IPC_STREAM_PCM_PARAMS || pm->size - 8 > sizeof pl) {
-		SOFLOG("error: replay #20 is not PCM_PARAMS");
+	if (t->pcmParams.count != 1 || pm->cmd != SOF_IPC_STREAM_PCM_PARAMS || pm->size - 8 > sizeof pl) {
+		SOFLOG("error: replay #%u is not PCM_PARAMS", (unsigned)t->pcmParams.first);
 		dmicHwStop();
 		return false;
 	}
@@ -1578,25 +1610,25 @@ bool VoodooHDASof::dmicStart()
 	memcpy(pl + SOF_PCMP_STREAM_TAG, &tag, 2);
 	bool ok = ipcTx(pm->cmd, pl, pm->size, NULL, 0);
 	if (mDbg || !ok)
-		SOFLOG("  #20 PCM_PARAMS (pt 0x%x, %u pages, tag %u): %s", (unsigned)phy, (unsigned)pages,
-		       (unsigned)tag, ok ? "ok" : "FAILED");
+		SOFLOG("  #%u PCM_PARAMS (pt 0x%x, %u pages, tag %u): %s", (unsigned)t->pcmParams.first, (unsigned)phy,
+		       (unsigned)pages, (unsigned)tag, ok ? "ok" : "FAILED");
 	if (!ok) {
 		dmicHwStop();
 		return false;
 	}
 	mPcmParams = true;
-	/* keep the user's gain across stream setups (the topology default is what #9/#10 set) */
+	/* keep the user's gain across stream setups (the topology default is what init's switch/volume set) */
 	if (mVolLevel != SOF_VOL_DEFAULT)
-		sendCtrl(SOF_REPLAY_VOLUME, kSofVolGain[mVolLevel], "capture volume");
+		sendCtrl(t->ctrlVolume, kSofVolGain[mVolLevel], "capture volume");
 	if (mMuted)
-		sendCtrl(SOF_REPLAY_SWITCH, 0, "capture switch");
+		sendCtrl(t->ctrlSwitch, 0, "capture switch");
 
 	/* trigger START: host DMA first, then IPC (sof_pcm_trigger, ipc_first=false) */
 	mLdp0 = hda32(mPpCap + 0x10 + 0x10 * (UInt32)s->index + 0x8);
 	hdaUpdate32(s->sd, SOF_SD_CTL_DMA_START | SOF_SD_INT_MASK, SOF_SD_CTL_DMA_START | SOF_SD_INT_MASK);
-	if (!replayOne(21)) {
+	if (!replay(t->start)) {
 		dmicHwStop();
-		replayOne(23);
+		replay(t->pcmFree);
 		mPcmParams = false;
 		return false;
 	}
@@ -1612,14 +1644,14 @@ bool VoodooHDASof::dmicStart()
 void VoodooHDASof::dmicStop()
 {
 	if (mCapturing) {
-		replayOne(22);
+		replay(mProfile->topo->stop);
 		mCapturing = false;
 		SOFLOG("DMIC capture stopped");
 	}
 	if (mDmic.buf)
 		dmicHwStop();
 	if (mPcmParams) {
-		replayOne(23);
+		replay(mProfile->topo->pcmFree);
 		mPcmParams = false;
 	}
 }
@@ -1786,7 +1818,7 @@ bool VoodooHDASof::recoverDsp()
 		return false;
 	}
 	mTopology = true;
-	if (!replay(0, 19)) {
+	if (!replay(mProfile->topo->init)) {
 		mTopology = false;		/* partial pipeline dies with the next power-down */
 		mIpcBroken = true;
 		mRecoveriesFailed++;
@@ -1941,7 +1973,7 @@ void VoodooHDASof::setLastError(const char *fmt, ...)
 /* "SofHealth" on the VoodooHDA device: ioreg -l -w0 | grep SofHealth, or sofctl status. Caller holds mLock. */
 void VoodooHDASof::publishHealth()
 {
-	OSDictionary *d = OSDictionary::withCapacity(16);
+	OSDictionary *d = OSDictionary::withCapacity(24);
 	if (!d || !mDev) {
 		if (d)
 			d->release();
@@ -1962,15 +1994,17 @@ void VoodooHDASof::publishHealth()
 			num->release();
 		}
 	}
-	OSString *st = OSString::withCString(state);
-	if (st) {
-		d->setObject("State", st);
-		st->release();
-	}
-	OSString *le = OSString::withCString(mLastError[0] ? mLastError : "none");
-	if (le) {
-		d->setObject("LastError", le);
-		le->release();
+	struct { const char *k; const char *v; } str[] = {
+		{ "State", state }, { "LastError", mLastError[0] ? mLastError : "none" },
+		{ "Profile", mProfile->id }, { "ProfileStatus", mProfile->status }, { "Platform", mProfile->platform },
+		{ "Firmware", mProfile->fw->id }, { "Topology", mProfile->topo->id },
+	};
+	for (size_t i = 0; i < sizeof str / sizeof str[0]; i++) {
+		OSString *o = OSString::withCString(str[i].v);
+		if (o) {
+			d->setObject(str[i].k, o);
+			o->release();
+		}
 	}
 	mDev->setProperty("SofHealth", d);
 	d->release();
@@ -2033,7 +2067,7 @@ bool VoodooHDASof::setCaptureVolume(UInt32 level)
 	if (level > SOF_VOL_STEPS)
 		level = SOF_VOL_STEPS;
 	IOLockLock(mLock);
-	bool ok = sendCtrl(SOF_REPLAY_VOLUME, kSofVolGain[level], "capture volume");
+	bool ok = sendCtrl(mProfile->topo->ctrlVolume, kSofVolGain[level], "capture volume");
 	bool keep = ok || (mIpcBroken && mFwReady);	/* broken: dmicStart applies it after recovery */
 	if (keep)
 		mVolLevel = level;
@@ -2045,7 +2079,7 @@ bool VoodooHDASof::setCaptureVolume(UInt32 level)
 bool VoodooHDASof::setCaptureMute(bool mute)
 {
 	IOLockLock(mLock);
-	bool ok = sendCtrl(SOF_REPLAY_SWITCH, mute ? 0 : 1, "capture switch");
+	bool ok = sendCtrl(mProfile->topo->ctrlSwitch, mute ? 0 : 1, "capture switch");
 	bool keep = ok || (mIpcBroken && mFwReady);
 	if (keep)
 		mMuted = mute;
@@ -2062,6 +2096,10 @@ bool VoodooHDASof::start()
 {
 	SOFLOG("enabled (step %u/%u%s), device %08x subsys %08x", (unsigned)mStep, (unsigned)kSofStepMax,
 	       mDbg ? ", debug" : "", (unsigned)mDev->mDeviceId, (unsigned)mDev->mSubDeviceId);
+	SOFLOG("profile %s (%s, %s): platform %s, firmware %s, topology %s, %u Hz %u ch %u bit",
+	       mProfile->id, mProfile->label, mProfile->status, mProfile->platform, mProfile->fw->id,
+	       mProfile->topo->id, (unsigned)mProfile->capture.rateHz, (unsigned)mProfile->capture.channels,
+	       (unsigned)mProfile->capture.bits);
 
 	findCaps();
 	if (!mPpCap)
@@ -2096,9 +2134,10 @@ bool VoodooHDASof::start()
 		SOFLOG("no mailbox windows, IPC not possible");
 		return true;		/* DSP stays booted; no IPC */
 	}
-	SOFDBG("replaying topology (#0-19)");
+	SOFDBG("replaying topology %s (#%u-%u)", mProfile->topo->id, (unsigned)mProfile->topo->init.first,
+	       (unsigned)(mProfile->topo->init.first + mProfile->topo->init.count - 1));
 	mTopology = true;		/* partial topology is freed as well */
-	if (!replay(0, 19)) {
+	if (!replay(mProfile->topo->init)) {
 		teardownTopology();
 		return true;
 	}
