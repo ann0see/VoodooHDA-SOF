@@ -39,6 +39,7 @@ extern const unsigned int gSofFirmwareSize;
 /* Controllers whose DSP/DMIC path this port has been checked against. */
 static const UInt16 kSofDeviceIds[] = {
 	0x51C8,		/* Alder Lake PCH-P (HP ProBook 440 G9) */
+	0x51CA,		/* Raptor Lake-P (ThinkPad L13 Yoga Gen 4, same cAVS 2.5 family) */
 };
 
 /* struct sof_bdl / sof_intel_dsp_bdl */
