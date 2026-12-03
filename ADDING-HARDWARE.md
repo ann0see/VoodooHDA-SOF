@@ -60,7 +60,7 @@ Use the **Support for another laptop** template and paste or attach everything f
 You get a kext built with your profile (`candidate`). Boot it with `-voodoosof -voodoosofcandidate` and send:
 
 - the three commands from step 2,
-- the result of `tools/sof-test/stress.sh` (build it with `tools/sof-test/build.sh`; it says `OK: no problem found` only when every check could run),
+- the result of `./stress.sh` from `sof-test-tools.zip` in the release (or `tools/sof-test/build.sh` from the repo; after unzipping run `xattr -cr .` in that folder once). It says `OK: no problem found` only when every check could run,
 - what you tested: recording, the noise-reduction device, mute and input level, both devices at once, a longer recording, idle (D0i3), and whether sleep/wake works (not supported yet).
 
 With that, the profile can become `reference-tested` and you no longer need `-voodoosofcandidate`.

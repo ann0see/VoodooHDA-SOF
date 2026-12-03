@@ -62,7 +62,7 @@ python3 -I sof/linux-capture/nhlt_parse.py ~/sof-ref/trace-*/firmware/NHLT.aml  
 Size kendi profilinizle (`candidate`) derlenmiş bir kext gelir. `-voodoosof -voodoosofcandidate` ile açın ve şunları gönderin:
 
 - 2. adımdaki üç komutun çıktısı,
-- `tools/sof-test/stress.sh` sonucu. Önce `tools/sof-test/build.sh` ile derleyin. Bu araç her kontrolü yapabildiğinde `OK: no problem found` der, yapamadığında demez.
+- sürümdeki `sof-test-tools.zip` içindeki `./stress.sh` sonucu (ya da repodan `tools/sof-test/build.sh` ile derleyin; zipten çıkardıktan sonra o klasörde bir kez `xattr -cr .` çalıştırın). Bu araç her kontrolü yapabildiğinde `OK: no problem found` der, yapamadığında demez.
 - neyi test ettiğiniz: kayıt, gürültü azaltmalı cihaz, sessize alma ve giriş seviyesi, iki cihaz aynı anda, daha uzun bir kayıt, boşta bekleme (D0i3) ve uyku/uyanmanın çalışıp çalışmadığı (henüz desteklenmiyor).
 
 Bunlarla profil `reference-tested` olabilir. Ondan sonra `-voodoosofcandidate` gerekmez.
