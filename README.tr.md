@@ -50,7 +50,7 @@ Alder Lake ve diğer yeni Intel laptoplarda dahili mikrofonlar HDA ses kodeğine
 - **candidate:** test edilmiş bir makineyle aynı platform ve veri, ama sizin makinenizde test edilmedi. Yalnızca `-voodoosofcandidate` boot-arg'ı ile kullanılır. Diğer Alder Lake-P laptoplar (başka subsystem kimliğiyle `51C8`) bu grupta. Bu sürümden önce SOF bu boot-arg olmadan da açılıyordu. Sizde çalışırsa laptopunuzun kendi profilini alabilmesi için lütfen bir "Support for another laptop" issue'su açın.
 - **unsupported:** bilerek reddedilir. Nedenini açılış log'u yazar.
 
-Profillerin nasıl eşleştirildiği ve eklendiği: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
+Laptop nasıl eklenir: [ADDING-HARDWARE.tr.md](ADDING-HARDWARE.tr.md). Eşleştirme nasıl çalışır: [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md).
 
 ## Hangi Intel nesilleri
 
@@ -64,12 +64,13 @@ Meteor Lake ve sonrası farklı bir DSP nesli (ACE) ve yalnızca yeni IPC4 proto
 
 ## Başka bir laptop için yardım
 
-Neyin işe yarayacağı nesle bağlıdır:
+Yeni bir laptop, yeni sürücü kodu değil, `sof/profiles.json` içinde bir profildir. Yolun tamamı **[ADDING-HARDWARE.tr.md](ADDING-HARDWARE.tr.md)** içinde. Kısaca:
 
-- **cAVS (Tiger/Alder/Raptor Lake):** laptopunuzdan `sof/linux-capture/sof-trace.sh` ile alınmış bir Linux kaydı. Linux'un sizin makinenizde kullandığı IPC sırasını ve DMIC ayarlarını kaydeder. Bkz. [sof/README.tr.md](sof/README.tr.md). "Başka bir laptop için destek" şablonuyla bir issue açıp çıktı klasörünü ekleyin.
-- **ACE (Meteor Lake ve sonrası):** `snd_sof.sof_debug=0xA00` ile alınmış kernel log'u, ses denetleyicisinin `lspci -nnvv` çıktısı ve NHLT tablosu, issue #2'de anlatıldığı gibi.
+- **Alder Lake-P (`51C8`), test edilen HP değilse:** `-voodoosofcandidate` ile `candidate` profili deneyin, `SofMatch` değerini kontrol edin, sonra laptopunuz kendi profilini alabilsin diye verinizi gönderin.
+- **Diğer cAVS (Tiger/Alder/Raptor Lake):** Linux'ta, dahili mikrofon çalışırken veriyi `sof/linux-capture/sof-trace.sh` ve `nhlt_parse.py` ile toplayın, sonra bir "Support for another laptop" issue'su açın. Laptopunuz bir `candidate` profil alır, siz de onu `-voodoosofcandidate` ile test edersiniz. Temiz bir testten sonra profil `reference-tested` olur.
+- **ACE (Meteor Lake ve sonrası):** desteklenmiyor. `snd_sof.sof_debug=0xA00` ile alınmış kernel log'u, ses denetleyicisinin `lspci -nnvv` çıktısı ve NHLT tablosu yine de [issue #2](https://github.com/new-green/VoodooHDA-SOF/issues/2) içinde memnuniyetle karşılanır.
 
-Live USB'de `sof-trace.sh setup` çalıştırmak yerine kernel komut satırına `snd_sof.sof_debug=0xA00` ekleyin. Live USB yeniden başlatınca `/etc` içindeki değişiklikleri unutur. Kayıtta kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur; paylaşmadan önce gözden geçirin.
+Verilerde kernel log'unuz, ACPI tablolarınız ve kısa bir mikrofon kaydı bulunur. Paylaşmadan önce gözden geçirin.
 
 ## Katkıda bulunmak
 

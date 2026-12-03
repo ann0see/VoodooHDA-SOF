@@ -4,6 +4,8 @@
 
 How the SOF part of this VoodooHDA fork is meant to grow past the one laptop it was written on, without a driver per laptop. Goal: **a backend per platform, one copy per firmware, a shared template per topology, and only the exceptions a device really needs.** The second validated device is the real test of this design; until then only the HP ProBook 440 G9 is `reference-tested`.
 
+The practical steps for a new laptop are in [ADDING-HARDWARE.md](ADDING-HARDWARE.md).
+
 ## Layers
 
 ```text

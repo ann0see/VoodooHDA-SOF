@@ -24,6 +24,8 @@ The kext boots the firmware, then sends the topology's `init` operation (#0–19
 
 ## Another laptop
 
+The step-by-step path for laptop owners and for whoever writes the profile: [../ADDING-HARDWARE.md](../ADDING-HARDWARE.md). Below are the technical details for this directory.
+
 The replay contains the DMIC configuration (PDM clocks, number of microphones, …) that Linux derived for **this** machine. It works on laptops with the same setup: Alder Lake, HDA codec plus a 2-channel DMIC on the DSP, and `sof-hda-generic-2ch.tplg` under Linux. For anything else:
 
 1. Boot Linux on the laptop and make sure the internal mic works there with SOF.

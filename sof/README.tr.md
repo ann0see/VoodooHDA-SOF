@@ -24,6 +24,8 @@ Kext firmware'i başlatır, sonra #0–19 numaralı mesajları tekrar oynatır (
 
 ## Başka bir laptop
 
+Laptop sahipleri ve profil yazanlar için adım adım yol: [../ADDING-HARDWARE.tr.md](../ADDING-HARDWARE.tr.md). Aşağıdakiler bu klasörle ilgili teknik ayrıntılar.
+
 Tekrar oynatılan veriler, Linux'un **bu** makine için çıkardığı DMIC ayarlarını içerir (PDM saatleri, mikrofon sayısı, …). Aynı yapıdaki laptoplarda çalışır: Alder Lake, HDA kodek artı DSP üzerinde 2 kanallı DMIC ve Linux'ta `sof-hda-generic-2ch.tplg`. Bunlardan farklı her makine için:
 
 1. Laptopta Linux açın ve dahili mikrofonun orada SOF ile çalıştığından emin olun.

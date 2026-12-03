@@ -4,6 +4,8 @@
 
 Bu VoodooHDA fork'unun SOF bölümü üzerinde yazıldığı tek laptopun ötesine, her laptop için ayrı bir sürücü gerekmeden nasıl genişleyecek? Bu belge onu anlatıyor. Hedef şu: **her platform için bir backend, her firmware için tek kopya, her topoloji için ortak bir şablon ve bir cihazın gerçekten ihtiyaç duyduğu kadar istisna.** Bu tasarımın gerçek sınavı, doğrulanmış ikinci cihaz olacak. O zamana kadar `reference-tested` olan tek cihaz HP ProBook 440 G9.
 
+Yeni bir laptop için pratik adımlar [ADDING-HARDWARE.tr.md](ADDING-HARDWARE.tr.md) içinde.
+
 ## Katmanlar
 
 ```text

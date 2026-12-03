@@ -50,7 +50,7 @@ Generated from `sof/profiles.json` (`python3 -I sof/profile_tool.py matrix sof/p
 - **candidate:** same platform and data as a tested machine, not tested on yours. Used only with the boot-arg `-voodoosofcandidate`. Other Alder Lake-P laptops (`51C8` with another subsystem ID) are in this group; before this release they got SOF without it. If it works for you, please open a "Support for another laptop" issue so your laptop can get its own profile.
 - **unsupported:** refused on purpose; the boot log says why.
 
-How profiles are matched and added: [ARCHITECTURE.md](ARCHITECTURE.md).
+How to add a laptop: [ADDING-HARDWARE.md](ADDING-HARDWARE.md). How matching works: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Which Intel generations
 
@@ -64,12 +64,13 @@ Meteor Lake and newer use a different DSP generation (ACE) and only the newer IP
 
 ## Helping with another laptop
 
-What is useful depends on the generation:
+A new laptop is a profile in `sof/profiles.json`, not new driver code. **[ADDING-HARDWARE.md](ADDING-HARDWARE.md)** has the whole path. In short:
 
-- **cAVS (Tiger/Alder/Raptor Lake):** a Linux capture from your laptop, made with `sof/linux-capture/sof-trace.sh`. It records the IPC sequence and the DMIC setup Linux uses on your machine. See [sof/README.md](sof/README.md). Open an issue with the "Support for another laptop" template and attach the output folder.
-- **ACE (Meteor Lake and newer):** the kernel log with `snd_sof.sof_debug=0xA00`, `lspci -nnvv` of the audio controller and the NHLT table, as described in issue #2.
+- **Alder Lake-P (`51C8`), not the tested HP:** try the `candidate` profile with `-voodoosofcandidate`, check `SofMatch`, then send your data so your laptop gets its own profile.
+- **Other cAVS (Tiger/Alder/Raptor Lake):** on Linux, with the internal mic working, collect the data with `sof/linux-capture/sof-trace.sh` and `nhlt_parse.py`, then open a "Support for another laptop" issue. Your laptop gets a `candidate` profile that you test with `-voodoosofcandidate`; after a clean test it becomes `reference-tested`.
+- **ACE (Meteor Lake and newer):** not supported. The kernel log with `snd_sof.sof_debug=0xA00`, `lspci -nnvv` of the audio controller and the NHLT table are still welcome in [issue #2](https://github.com/new-green/VoodooHDA-SOF/issues/2).
 
-On a live stick, add `snd_sof.sof_debug=0xA00` to the kernel command line instead of running `sof-trace.sh setup`. A live stick forgets `/etc` on reboot. The capture contains your kernel log, ACPI tables and a short microphone recording, so look through it before you post it.
+The data contains your kernel log, ACPI tables and a short microphone recording, so look through it before you post it.
 
 ## Contributing
 

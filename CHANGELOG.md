@@ -2,7 +2,9 @@
 
 **English** | [Türkçe](CHANGELOG.tr.md)
 
-## Unreleased
+## 3.6.9-sof5 (2026-12-03), experimental
+
+Tested on the HP ProBook 440 G9 with the final build: the profile matches by subsystem, the firmware ABI check passes, the topology loads completely, and `tools/sof-test/stress.sh` (which no longer reports OK when it cannot check) ran 179 recordings with no failures and no watchdog, stall or IPC-timeout counts. The catalog, matching, NHLT and lifecycle code are also covered by 122 user-space tests. No second laptop has been tested yet.
 
 ### Changed (multi-device groundwork, plan v2 PR-01…07)
 - **Profile catalog** `sof/profiles.json`: firmware, topologies and devices are data now, not code. The driver picks one validated profile at start by PCI ID (none, or an ambiguous match: SOF stays off) and never switches; firmware, topology operations, controls and capture format all come from it. A `candidate` profile is only used with `-voodoosofcandidate`. `SofHealth` shows Profile, ProfileStatus, Platform, Firmware and Topology.
@@ -17,6 +19,7 @@
 - The lifecycle order and undo steps (topology init/teardown, capture start/stop, watchdog decisions, rule matching) are in `tranc/VoodooHDASofLogic.h`, used by the driver and by `tests/test-sof-logic.sh` (30 mock tests).
 - `nhlt_parse.py` rewritten: bounds-checked, versioned JSON, a normalized DMIC signature and `--diff`; it no longer misreads newer tables by one byte per endpoint. `tests/test-nhlt.sh` (20 tests).
 - `profile_tool.py`: `compare` (a capture from another laptop against the catalog, always `CANDIDATE_NOT_VALIDATED`), `matrix` (support table in the README), `manifest`; `SOF_PROFILES=... ./build-kext.sh` builds a kext with only those profiles; the kext carries its manifest in Info.plist (`VoodooSofCatalog`), CI compares it with the catalog. 72 catalog tests.
+- [ADDING-HARDWARE.md](ADDING-HARDWARE.md): what laptop owners do (generation, candidate profile, Linux data, issue, test) and how a profile is written, checked and promoted.
 - Docs: [ARCHITECTURE.md](ARCHITECTURE.md) (design, matching, states, invariants, ADRs), supported-hardware table, the "another laptop" issue template asks for exactly the matching data, a pull request template.
 
 ### Fixed

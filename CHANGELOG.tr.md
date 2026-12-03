@@ -2,7 +2,15 @@
 
 [English](CHANGELOG.md) | **Türkçe**
 
-## Yayınlanmadı
+## 3.6.9-sof5 (2026-12-03), deneysel
+
+Son derlemeyle HP ProBook 440 G9'da test edildi:
+- profil subsystem ile eşleşiyor,
+- firmware ABI kontrolü geçiyor,
+- topoloji eksiksiz yükleniyor,
+- `tools/sof-test/stress.sh` 179 kayıtta hiç hata vermedi, bekçi/donma/IPC-timeout sayaçları hiç artmadı. Bu araç artık kontrol edemediği durumda OK demiyor.
+
+Katalog, eşleştirme, NHLT ve yaşam döngüsü kodu ayrıca 122 kullanıcı alanı testiyle sınanıyor. İkinci bir laptop henüz test edilmedi.
 
 ### Değişenler (çoklu cihaz altyapısı, plan v2 PR-01…07)
 - **Profil kataloğu** `sof/profiles.json`: firmware, topolojiler ve cihazlar artık kod değil, veri. Sürücü açılışta PCI kimliğine göre doğrulanmış tek bir profil seçer ve sonradan değiştirmez. Eşleşen profil yoksa ya da eşleşme belirsizse SOF kapalı kalır. Firmware, topoloji işlemleri, kontroller ve kayıt biçimi bu profilden gelir. `candidate` durumundaki bir profil yalnızca `-voodoosofcandidate` ile kullanılır. `SofHealth`, Profile, ProfileStatus, Platform, Firmware ve Topology alanlarını gösterir.
@@ -38,6 +46,7 @@
   - `SOF_PROFILES=... ./build-kext.sh` yalnızca o profilleri içeren bir kext derler
   - kext kendi manifestini Info.plist'te taşır (`VoodooSofCatalog`); CI bunu katalogla karşılaştırır
   - 72 katalog testi
+- [ADDING-HARDWARE.tr.md](ADDING-HARDWARE.tr.md): laptop sahiplerinin yapacakları (nesil, aday profil, Linux verisi, issue, test) ve bir profilin nasıl yazılıp kontrol edildiği ve `reference-tested` olduğu.
 - Belgeler:
   - [ARCHITECTURE.tr.md](ARCHITECTURE.tr.md): tasarım, eşleştirme, durumlar, değişmezler, ADR'ler
   - desteklenen donanım tablosu

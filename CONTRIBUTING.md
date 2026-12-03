@@ -35,12 +35,12 @@ Copy the commands from this page as they are. Some editors and chat apps turn `'
 
 ## Data from another laptop
 
-See [Helping with another laptop](README.md#helping-with-another-laptop) and [sof/README.md](sof/README.md). In short:
+Follow **[ADDING-HARDWARE.md](ADDING-HARDWARE.md)**: part A for laptop owners (check the generation, try the candidate profile on `51C8`, collect the Linux data, open the issue, test the candidate build), part B for writing the profile (`sof_ipc_extract.py`, `profile_tool.py compare`, the profile entry, `profile_tool.py check`, `SOF_PROFILES=<id> ./build-kext.sh`, `reference-tested` after the test).
 
-- **cAVS** (Tiger/Alder/Raptor Lake): run `sof/linux-capture/sof-trace.sh` on Linux and attach the output folder. Use it only if its `MANIFEST.txt` says `COMPLETE`.
-- **ACE** (Meteor Lake and newer): the kernel log with `snd_sof.sof_debug=0xA00`, `lspci -nnvv` of the audio controller, and the NHLT table.
+- **cAVS** (Tiger/Alder/Raptor Lake): use the capture only if its `MANIFEST.txt` says `COMPLETE`.
+- **ACE** (Meteor Lake and newer): not supported; see issue #2 for what is still useful.
 
-Captures contain your kernel log, ACPI tables and a short microphone recording. Look through them before you attach them.
+Captures contain your kernel log, ACPI tables and a short microphone recording. Look through them before you attach them, and leave out serial numbers and other personal identifiers.
 
 ## Code
 

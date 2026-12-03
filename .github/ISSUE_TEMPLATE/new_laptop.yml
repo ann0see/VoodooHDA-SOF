@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A new laptop becomes a **profile** in `sof/profiles.json` (see [sof/README.md](../blob/main/sof/README.md), [Türkçe](../blob/main/sof/README.tr.md)). It starts as `candidate`, and becomes `reference-tested` only after it was tested on that laptop. Meteor Lake and newer (ACE, IPC4) are not supported.
+        A new laptop becomes a **profile** in `sof/profiles.json`. Follow [ADDING-HARDWARE.md](../blob/main/ADDING-HARDWARE.md) ([Türkçe](../blob/main/ADDING-HARDWARE.tr.md)), part A. It starts as `candidate`, and becomes `reference-tested` only after it was tested on that laptop. Meteor Lake and newer (ACE, IPC4) are not supported.
         Yeni bir laptop `sof/profiles.json` içinde bir **profil** olur. Önce `candidate` olarak girer, o laptopta test edildikten sonra `reference-tested` olur. Meteor Lake ve sonrası (ACE, IPC4) desteklenmiyor.
 
         On Linux, with the internal mic working / Linux'ta, dahili mikrofon çalışırken:

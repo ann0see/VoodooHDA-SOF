@@ -35,12 +35,15 @@ Komutları bu sayfadan olduğu gibi kopyalayın. Bazı editörler ve mesajlaşma
 
 ## Başka bir laptoptan veri
 
-[Başka bir laptop için yardım](README.tr.md#başka-bir-laptop-için-yardım) bölümüne ve [sof/README.tr.md](sof/README.tr.md) dosyasına bakın. Kısaca:
+**[ADDING-HARDWARE.tr.md](ADDING-HARDWARE.tr.md)** belgesini izleyin:
+- A bölümü laptop sahipleri içindir: nesli kontrol etmek, `51C8`'de aday profili denemek, Linux verisini toplamak, issue açmak, aday derlemeyi test etmek.
+- B bölümü profili yazmak içindir: `sof_ipc_extract.py`, `profile_tool.py compare`, profil kaydı, `profile_tool.py check`, `SOF_PROFILES=<id> ./build-kext.sh` ve testten sonra `reference-tested`.
 
-- **cAVS** (Tiger/Alder/Raptor Lake): Linux'ta `sof/linux-capture/sof-trace.sh` çalıştırıp çıktı klasörünü ekleyin. Yalnızca `MANIFEST.txt` dosyası `COMPLETE` diyorsa kullanın.
-- **ACE** (Meteor Lake ve sonrası): `snd_sof.sof_debug=0xA00` ile alınmış kernel log'u, ses denetleyicisinin `lspci -nnvv` çıktısı ve NHLT tablosu.
+Nesle göre:
+- **cAVS** (Tiger/Alder/Raptor Lake): kaydı yalnızca `MANIFEST.txt` dosyası `COMPLETE` diyorsa kullanın.
+- **ACE** (Meteor Lake ve sonrası): desteklenmiyor. Hâlâ işe yarayan veriler için issue #2'ye bakın.
 
-Kayıtlarda kernel log'unuz, ACPI tabloları ve kısa bir mikrofon kaydı bulunur. Eklemeden önce gözden geçirin.
+Kayıtlarda kernel log'unuz, ACPI tablolarınız ve kısa bir mikrofon kaydı bulunur. Eklemeden önce gözden geçirin. Seri numarası ve diğer kişisel bilgileri çıkarın.
 
 ## Kod
 
