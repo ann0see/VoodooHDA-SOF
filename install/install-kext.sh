@@ -304,13 +304,13 @@ if [ "$MODE" = recover ] || [ "$MODE" = finish ]; then
 		phase=pending
 		say "== rebuilding the kext collection after approval..."
 		if kmutil_update; then
-			rm -f "$KMLOG"; rm -rf "$PREV"; phase=done; release_lock
+			rm -f "$KMLOG"; rm -rf "$PREV"; phase='done'; release_lock
 			say "OK: installed. Reboot to load it."; exit 0
 		fi
 		if kdk_only "$KMLOG"; then
 			rm -f "$KMLOG"
 			if auxkc_rebuilt; then
-				rm -rf "$PREV"; phase=done; release_lock
+				rm -rf "$PREV"; phase='done'; release_lock
 				say "OK: macOS rebuilt the kext collection after the install. Reboot if you have not yet."
 				exit 0
 			fi
@@ -356,17 +356,17 @@ if [ "$MODE" = recover ] || [ "$MODE" = finish ]; then
 		# missing. Nothing to roll back - keep what is installed and say so.
 		v=$(plval "$DST" CFBundleVersion)
 		say "   keeping the installed kext ($v); nothing was rolled back"
-		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase=done; release_lock; say "OK. Reboot when convenient."; exit 0; fi
+		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase='done'; release_lock; say "OK. Reboot when convenient."; exit 0; fi
 		echo "error: kmutil failed (log: $KMLOG); nothing was deleted" >&2; phase=broken; exit 3
 	fi
 	if [ "$J_OK" = 1 ] && [ "$had_previous" = 1 ] && [ -n "$backup" ] && [ -d "$backup/$NAME.kext" ]; then
 		say "   no kext in place: reinstalling the previous one from $backup"
 		ditto "$backup/$NAME.kext" "$DST" && same_tree "$backup/$NAME.kext" "$DST" || { echo "error: restore from backup failed" >&2; phase=broken; exit 3; }
-		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase=done; release_lock; say "OK: previous kext restored. Reboot when convenient."; exit 0; fi
+		if kmutil_update || kdk_only "$KMLOG"; then rm -f "$KMLOG"; phase='done'; release_lock; say "OK: previous kext restored. Reboot when convenient."; exit 0; fi
 		echo "error: kmutil failed (log: $KMLOG)" >&2; phase=broken; exit 3
 	fi
 	if [ "$J_OK" = 1 ] && [ "$had_previous" = 0 ]; then
-		phase=done; release_lock; say "OK: nothing installed, as before."; exit 0
+		phase='done'; release_lock; say "OK: nothing installed, as before."; exit 0
 	fi
 	echo "error: unclear state (no kext, no .previous, no usable journal). Nothing was changed; the lock stays." >&2
 	echo "       Backups: $BKROOT and ~/$NAME-backup" >&2
@@ -472,7 +472,7 @@ setphase kmutil
 say "== rebuilding the auxiliary kext collection (1-2 minutes)..."
 if kmutil_update; then
 	rm -f "$KMLOG"
-	setphase done			# committed: the new kext stays
+	setphase 'done'			# committed: the new kext stays
 	rm -rf "$PREV"
 	say
 	say "If macOS says 'System software was blocked': System Settings > Privacy & Security > Allow."

@@ -10,7 +10,7 @@
 # Afterwards it checks the kernel log of the run for errors and prints a summary.
 # Exit code: 0 = no problem found, 1 = problems (listed), 2 = could not run.
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 2
 REC=./rec; CTL=./sofctl
 [ -x "$REC" ] && [ -x "$CTL" ] || { echo "build the tools first: ./build.sh"; exit 2; }
 ROUNDS="${1:-1}"
@@ -38,7 +38,6 @@ START=$(date '+%Y-%m-%d %H:%M:%S')
 health() { "$CTL" status 2>/dev/null | awk -v k="$1" '$1==k{print $2}'; }
 wd0=$(health WatchdogRestarts); st0=$(health Stalls); to0=$(health IpcTimeouts)
 LOG=$(mktemp "${TMPDIR:-/tmp}/sof-stress.XXXXXX") || { echo "mktemp failed"; exit 2; }
-EXPECT=0	# recordings started; each one must leave a RESULT line
 
 # one recording; the result goes into $LOG as a line, so recordings run in the background count too
 rec1() {	# rec1 <device> <seconds>

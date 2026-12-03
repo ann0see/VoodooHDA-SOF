@@ -161,7 +161,7 @@ done
     printf '%s' "$sym" | grep -Eq '^gSofFw[0-9]{1,3}$' || die "profile_tool: bad firmware symbol '$sym'"
     [ "$(shasum -a 256 "$SNAP/$rel" | awk '{print $1}')" = "$sha" ] || die "$rel changed in the snapshot"
     echo "/* $rel sha256 $sha */"
-    echo "__attribute__((visibility(\"hidden\"), aligned(16))) const unsigned char $sym[] = {"
+    echo "__attribute__((visibility(\"hidden\"), aligned(16))) const unsigned char ${sym}[] = {"
     xxd -i < "$SNAP/$rel"
     echo "};"
     echo "__attribute__((visibility(\"hidden\"))) const unsigned int ${sym}Size = sizeof($sym);"

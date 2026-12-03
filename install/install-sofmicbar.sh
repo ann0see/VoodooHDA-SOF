@@ -207,7 +207,7 @@ phase=swapped
 mv "$STAGE" "$DST"
 same_tree "$SRC" "$DST" && codesign -v "$DST" 2>/dev/null || fail "installed app does not verify"
 rm -rf "$PREV"
-phase=done
+phase='done'
 say "== installed: $DST"
 
 # ---------------------------------------------------------------- start it as the user
